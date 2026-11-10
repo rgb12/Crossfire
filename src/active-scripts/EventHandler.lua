@@ -114,7 +114,16 @@ function ev:onEvent(event)
                     -- Initiate the command menus for the player
                     ExperienceManager:addUser(unit)
                     local group_id = group:getID()
-                    local xprank_root = missionCommands.addCommandForGroup(group_id, "XP/Rank", nil, function()
+                    local xprank_root = missionCommands.addSubMenuForGroup(group_id, "XP, Stats, Rank")
+                    missionCommands.addCommandForGroup(group_id, "Stats", xprank_root, function()
+                        local user = ExperienceManager:fetchUser(unit)
+                        if user then
+                            local unit_id = unit:getID()
+                            trigger.action.outTextForUnit(unit_id, ExperienceManager:formatStats(user), 20)
+                            trigger.action.outSoundForUnit(unit_id, "radio_beep4.ogg")
+                        end
+                    end)
+                    missionCommands.addCommandForGroup(group_id, "Rank & XP", xprank_root, function()
                         local user = ExperienceManager:fetchUser(unit)
 
                         if user then
