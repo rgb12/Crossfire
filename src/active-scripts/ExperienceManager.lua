@@ -61,6 +61,7 @@ do
 
     ExperienceManager.session_tick = {}   -- [player_name] = timer.getTime(), of last playtime flush
     ExperienceManager.lost_this_life = {} -- [player_name] = true, once the airframe is counted as lost
+    ExperienceManager.session_unit = {}
 
     --- Current period indices (UTC), nil when os is sanitized (no real date available)
     ---@return table|nil
@@ -107,6 +108,11 @@ do
         local tick = ExperienceManager.session_tick[player_name]
         local user = ExperienceManager.user_data[player_name]
         if not tick or not user then return end
+        local unit = Unit.getByName(ExperienceManager.session_unit[player_name] or "")
+        if not (unit and unit:isExist() and unit:getPlayerName() == player_name) then
+            ExperienceManager.session_tick[player_name] = nil
+            return
+        end
         local now = timer.getTime()
         ExperienceManager:addStat(user, StatTypes.PLAYTIME, math.floor(now - tick))
         ExperienceManager.session_tick[player_name] = now
@@ -380,6 +386,7 @@ do
         -- stats: new life, new playtime session
         ExperienceManager:flushPlaytime(user_name)
         ExperienceManager.session_tick[user_name] = timer.getTime()
+        ExperienceManager.session_unit[user_name] = unit:getName()
         ExperienceManager.lost_this_life[user_name] = nil
     end
 
