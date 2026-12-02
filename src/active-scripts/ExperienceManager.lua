@@ -215,7 +215,7 @@ do
         or event.id == world.event.S_EVENT_PLAYER_LEAVE_UNIT)
         and event.initiator and event.initiator.getPlayerName and event.initiator:getPlayerName() then
             local player_name = event.initiator:getPlayerName()
-            if event.id == world.event.S_EVENT_PLAYER_LEAVE_UNIT then
+            if event.id == world.event.S_EVENT_PLAYER_LEAVE_UNIT and not event.initiator:inAir() then
                 ExperienceManager:flushPlaytime(player_name)
                 ExperienceManager.session_tick[player_name] = nil
             else
