@@ -271,8 +271,8 @@ do
                 .. "). Ignoring it and using mission defaults. Delete this file (or back up your edits) to regenerate a fresh, compatible config.")
 
             trigger.action.outText(
-                "Mission info: config settings set to default.\n"
-                .. "(A config.json from an older version of this mission was found and skipped.)", 45)
+                "Config settings set to default.\n"
+                .. "A config.json from an older version of this mission was found and skipped.", 45)
 
             return false
         end

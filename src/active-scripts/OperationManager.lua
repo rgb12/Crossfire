@@ -5,7 +5,7 @@
 ---@field status OperationStatus
 ---@field target_zone_name string
 ---@field operation_name string
----@field escort_label string|nil ESCORT only: "ESCORT - CAS" / "ESCORT - pilot names"
+---@field escort_label string|nil
 ---@field assigned_player_id number | nil
 ---@field assigned_unit_name string | nil
 ---@field xp_reward number
@@ -140,6 +140,31 @@ do
     local function formatClock(abs_time)
         local t = math.floor(abs_time) % 86400
         return string.format("%02d:%02d", math.floor(t / 3600), math.floor((t % 3600) / 60))
+    end
+
+    ---"Label         value" row for briefings.
+    ---@param label string
+    ---@param value string
+    ---@return string
+    local function briefRow(label, value)
+        return string.format("%-14s%s", label, value)
+    end
+
+    ---"ACTIVE OPERATION\nType  [Name]" header.
+    ---@param op Operation
+    ---@return string
+    local function activeOpHeader(op)
+        return string.format("ACTIVE OPERATION\n%s  [%s]", op.type, op.operation_name)
+    end
+
+    ---@param op Operation
+    ---@return string
+    local function formatObjectives(op)
+        local txt = "Objectives"
+        for i, obj in ipairs(op.objectives) do
+            txt = txt .. string.format("\n%d. %s", i, obj.description)
+        end
+        return txt
     end
 
     ---@param op Operation
@@ -374,13 +399,11 @@ do
         end
 
         if active_mission.type == OperationTypes.ESCORT then
-            local outtxt = string.format("ACTIVE OPERATION: %s\nType: %s\n\n%s\n\n%s",
-                active_mission.operation_name, active_mission.type,
-                self:formatEscortBriefing(active_mission), self:formatEscortStatus(active_mission, unit))
-            outtxt = outtxt .. "\n\nObjectives:"
-            for i, obj in ipairs(active_mission.objectives) do
-                outtxt = outtxt .. string.format("\n%d. %s", i, obj.description)
-            end
+            local outtxt = string.format("%s\n\n%s\n\n%s\n\n%s",
+                activeOpHeader(active_mission),
+                self:formatEscortBriefing(active_mission),
+                briefRow("SITUATION", self:formatEscortStatus(active_mission, unit)),
+                formatObjectives(active_mission))
             trigger.action.outTextForUnit(unit_id, outtxt, 60)
             trigger.action.outSoundForUnit(unit_id, "radio_txrx.ogg")
             return
@@ -397,24 +420,19 @@ do
             local lat, lon = coord.LOtoLL(active_mission.pilot_position)
             local mgrs = coord.LLtoMGRS(lat, lon)
             
-            local outtxt = string.format("ACTIVE OPERATION: %s\nType: %s\n\nMission: Rescue downed pilot",
-                active_mission.operation_name, active_mission.type)
-            
-            outtxt = outtxt .. string.format("\n\nDowned pilot location:\n%s\n%s\nMGRS: %s",
+            local outtxt = activeOpHeader(active_mission) .. "\n\n" .. briefRow("Mission", "Rescue downed pilot")
+
+            outtxt = outtxt .. string.format("\n\nDowned pilot location\n%s\n%s\nMGRS %s",
                 mist.tostringLL(lat, lon, 2), mist.tostringLL(lat, lon, 2, true), mist.tostringMGRS(mgrs, 3))
-            
-            outtxt = outtxt .. "\n\nObjectives:"
-            for i, obj in ipairs(active_mission.objectives) do
-                local status = ""--obj.completed and "[Completed]" or "[Pending]"
-                outtxt = outtxt .. string.format("\n%d. %s %s", i, obj.description, status)
-            end
-            
+
+            outtxt = outtxt .. "\n\n" .. formatObjectives(active_mission)
+
             -- Show distance to pilot
             local player_pos = unit:getPoint()
             if player_pos and active_mission.pilot_position then
                 local dist = mist.utils.get2DDist(player_pos, active_mission.pilot_position)
-                outtxt = outtxt .. string.format("\n\nDistance to pilot: %.0fm", dist)
-                outtxt = outtxt .. string.format("\nRequired proximity: %dm", Config.operations.csar_rescue_radius or 50)
+                outtxt = outtxt .. "\n\n" .. briefRow("Distance", string.format("%.0fm", dist))
+                outtxt = outtxt .. "\n" .. briefRow("Required", string.format("%dm", Config.operations.csar_rescue_radius or 50))
             end
             trigger.action.outTextForUnit(unit_id, outtxt, 120)
             trigger.action.outSoundForUnit(unit_id, "radio_txrx.ogg")
@@ -433,28 +451,19 @@ do
         local lat, lon = coord.LOtoLL(target_point)
         local mgrs = coord.LLtoMGRS(lat, lon)
 
-        local outtxt = ""
-        if active_mission.type == OperationTypes.RECON or active_mission.type == OperationTypes.DEEP_RECON
-        or active_mission.type == OperationTypes.INTERCEPT then
-            outtxt = string.format("ACTIVE OPERATION: %s\nType: %s",
-            active_mission.operation_name, active_mission.type)
-        else
-            outtxt = string.format("ACTIVE OPERATION: %s\nType: %s\nTarget: %s",
-                active_mission.operation_name, active_mission.type, active_mission.target_zone_name)
+        local outtxt = activeOpHeader(active_mission)
+        if active_mission.type ~= OperationTypes.RECON and active_mission.type ~= OperationTypes.DEEP_RECON
+        and active_mission.type ~= OperationTypes.INTERCEPT then
+            outtxt = outtxt .. "\n\n" .. briefRow("Target", active_mission.target_zone_name)
         end
-        
+
         if active_mission.type ~= OperationTypes.INTERCEPT then
-            outtxt = outtxt .. string.format("\n\nCoordinates:\n%s\n%s\nMGRS: %s\n%s",
+            outtxt = outtxt .. string.format("\n\nCoordinates\n%s\n%s\nMGRS %s\n%s",
                 mist.tostringLL(lat, lon, 5), mist.tostringLL(lat, lon, 5, true), mist.tostringMGRS(mgrs, 5),
                 self:formatElevation(target_point))
         end
 
-        outtxt = outtxt .. "\n\nObjectives:"
-        for i, obj in ipairs(active_mission.objectives) do
-            -- local status = obj.completed and "[Completed]" or "[Pending]"
-            local status = ""
-            outtxt = outtxt .. string.format("\n%d. %s %s", i, obj.description, status)
-        end
+        outtxt = outtxt .. "\n\n" .. formatObjectives(active_mission)
 
         trigger.action.outTextForUnit(unit_id, outtxt, 120)
         trigger.action.outSoundForUnit(unit_id, "radio_txrx.ogg")
@@ -2090,7 +2099,7 @@ do
             xp_reward = math.random(escort_config.min_xp or 10, escort_config.max_xp or 14) * 100,
             target_zone_name = "Escort Flight",
             operation_name = operations_name[math.random(#operations_name)],
-            escort_label = "ESCORT - " .. flight.ai_task_type,
+            escort_label = "Escort - " .. flight.ai_task_type,
             is_joint_op = true,
             joint_op_leader_id = nil,
             joint_op_leader_name = nil,
@@ -2144,7 +2153,7 @@ do
             xp_reward = math.random(escort_config.min_xp or 10, escort_config.max_xp or 14) * 100,
             target_zone_name = "Escort Flight",
             operation_name = operations_name[math.random(#operations_name)],
-            escort_label = "ESCORT - " .. table.concat(player_names, "; "),
+            escort_label = "Escort - " .. table.concat(player_names, "; "),
             is_joint_op = true,
             joint_op_leader_id = nil,
             joint_op_leader_name = nil,
@@ -2200,7 +2209,7 @@ do
         local unit_names, player_names = self:getOperationPlayerUnits(escorted_op)
         if #unit_names == 0 then return false end
         -- Joint members may have joined since the offer was made
-        op.escort_label = "ESCORT - " .. table.concat(player_names, "; ")
+        op.escort_label = "Escort - " .. table.concat(player_names, "; ")
         op.escort_aircraft_count = #unit_names
         return true
     end
@@ -2251,21 +2260,14 @@ do
     ---@param op Operation
     ---@return string
     function OperationManager:formatEscortBriefing(op)
-        local lines = { "- Flight : " .. escortFlightLabel(op) }
+        local lines = { briefRow("Flight", string.format("%s      %dx",
+            op.escort_aircraft_type or "aircraft", op.escort_aircraft_count or 1)) }
         if op.escort_source == "AI" and op.launch_abs_time then
-            if op.escort_launched then
-                table.insert(lines, "Launched: " .. formatClock(op.launch_abs_time))
-            else
-                local minutes = math.max(0, math.ceil((op.launch_abs_time - timer.getAbsTime()) / 60))
-                table.insert(lines, string.format("- Launch : %s (in %d min)", formatClock(op.launch_abs_time), minutes))
-            end
-            table.insert(lines, string.format("- Route : %s <> %s",
-                op.escort_departure_name or "nearest airbase", op.escort_destination_name or "unknown"))
-        else
-            table.insert(lines, "Status: airborne or starting up now")
-            if op.escort_destination_name then
-                table.insert(lines, "- Destination : " .. op.escort_destination_name)
-            end
+            table.insert(lines, briefRow("Launch", formatClock(op.launch_abs_time)))
+            table.insert(lines, briefRow("Route", string.format("%s to and from %s",
+                op.escort_destination_name or "unknown", op.escort_departure_name or "nearest airbase")))
+        elseif op.escort_destination_name then
+            table.insert(lines, briefRow("Destination", op.escort_destination_name))
         end
         return table.concat(lines, "\n")
     end
@@ -2278,9 +2280,9 @@ do
         local lead = self:getEscortedLead(op)
         if not lead then
             if op.escort_source == "AI" and not op.escort_launched then
-                return "Escorted flight: awaiting launch"
+                return "Awaiting launch"
             end
-            return "Escorted flight: no contact"
+            return "No contact"
         end
 
         local lead_pos = lead:getPoint()
@@ -2294,7 +2296,7 @@ do
             local alt_ft = math.floor(mist.utils.metersToFeet(lead_pos.y) / 100 + 0.5) * 100
             alt_txt = string.format("ALT %d ft", alt_ft)
         end
-        return string.format("Escorted lead: BRG %03d / %.1f NM / %s", math.floor(bearing + 0.5) % 360, range_nm, alt_txt)
+        return string.format("Lead BRG %03d / %.1f NM / %s", math.floor(bearing + 0.5) % 360, range_nm, alt_txt)
     end
 
     ---Accepting an escort: hook it to the queued flight, or start tracking the players.
@@ -2432,7 +2434,7 @@ do
         end
 
         self:forEachParticipant(op, function(unit_id, unit)
-            trigger.action.outTextForUnit(unit_id, op.operation_name .. "\n" .. self:formatEscortStatus(op, unit), 10)
+            trigger.action.outTextForUnit(unit_id, op.operation_name .. "\n" .. briefRow("SITUATION", self:formatEscortStatus(op, unit)), 10)
         end)
     end
 
@@ -2577,16 +2579,17 @@ do
             if operations_displayed >= 8 then
                 break
             end
-            -- One op per type, except escorts: one per escorted flight/task (ESCORT - CAS, ESCORT - SEAD...)
+
             local display_key = (op.type == OperationTypes.ESCORT) and (op.escort_label or op.operation_name) or op.type
             if show_joint_op_only and not op.is_joint_op then
                 -- Skip non-joint operations if filtering for joint ops only
             elseif not utils.tableContains(operation_types_displayed, display_key) then
                 if op.type == OperationTypes.ESCORT then
-                    outtext = outtext .. string.format("\n\n %s - %s", op.operation_name, op.escort_label or OperationTypes.ESCORT)
-                    for line in string.gmatch(self:formatEscortBriefing(op), "[^\n]+") do
-                        outtext = outtext .. "\n " .. line
-                    end
+                    local subject = (op.escort_label and op.escort_label:match("^Escort %- (.+)$"))
+                        or op.escort_task_type or "flight"
+                    outtext = outtext .. "\n\n " .. (op.escort_label or "Escort")
+                    outtext = outtext .. "\n - Escort " .. subject
+                        .. " until it lands at a friendly airbase with every aircraft intact."
                 else
                     local tgt_zone = op.target_zone_name
                     if op.type == OperationTypes.RECON or op.type == OperationTypes.DEEP_RECON then
@@ -2595,10 +2598,9 @@ do
                         tgt_zone = "Emergency Rescue"
                     end
                     outtext = outtext .. string.format("\n\n %s - %s", op.type, tgt_zone)
-                end
-
-                for _, obj in ipairs(op.objectives) do
-                    outtext = outtext .. "\n - " .. obj.description
+                    for _, obj in ipairs(op.objectives) do
+                        outtext = outtext .. "\n - " .. obj.description
+                    end
                 end
 
                 outtext = outtext .. "\n Reward: " .. (op.xp_reward or 500) .. " XP"
@@ -3067,7 +3069,7 @@ do
                 target_zone_name = accepted_mission.target_zone_name,
             })
         end
-        
+
         -- Initialize joint operation fields if this is a joint operation
         if accepted_mission.is_joint_op then
             accepted_mission.joint_op_leader_id = unit_id
@@ -3077,7 +3079,7 @@ do
                 accepted_mission.joint_op_members = {}
             end
         end
-        
+
         table.insert(self.active_operations, accepted_mission)
 
         if accepted_mission.type == OperationTypes.ESCORT then
@@ -3095,8 +3097,8 @@ do
                 local lat, lon = coord.LOtoLL(meet_point)
                 local mgrs = coord.LLtoMGRS(lat, lon)
                 local label = (accepted_mission.escort_source == "AI" and not accepted_mission.escort_launched)
-                    and "Departure base" or "Escorted lead position"
-                outtxt = outtxt .. string.format("\n\n%s:\n%s\n%s\nMGRS: %s", label,
+                    and "Departure" or "Escorted lead position"
+                outtxt = outtxt .. string.format("\n\n%s\n%s\n%s\nMGRS: %s", label,
                     mist.tostringLL(lat, lon, 4), mist.tostringLL(lat, lon, 4, true), mist.tostringMGRS(mgrs, 4))
             end
             outtxt = outtxt .. "\n\nBearing, range and altitude to the escorted lead are transmitted once it has launched."
@@ -3107,7 +3109,7 @@ do
                 trigger.action.smoke(accepted_mission.pilot_position, trigger.smokeColor.Blue)
                 accepted_mission.smoke_spawned = true
             end
-            
+
             local lat, lon = coord.LOtoLL(accepted_mission.pilot_position)
             local mgrs = coord.LLtoMGRS(lat, lon)
             outtxt = outtxt .. string.format("\n\nApproximate pilot location:\n%s\n%s\nMGRS: %s", 
@@ -3123,8 +3125,8 @@ do
 
             local slat, slon = coord.LOtoLL(load_zone.zone.point)
             local smgrs = coord.LLtoMGRS(slat, slon)
-           
-            
+
+
             local lat, lon = coord.LOtoLL(unload_zone.zone.point)
             local mgrs = coord.LLtoMGRS(lat, lon)
 
