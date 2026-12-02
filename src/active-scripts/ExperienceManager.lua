@@ -104,12 +104,14 @@ do
 
     --- Adds time spent in slot since the last flush to PLAYTIME
     ---@param player_name string
-    function ExperienceManager:flushPlaytime(player_name)
+    ---@param confirmed boolean|nil true when called from an event proving the player was in the unit until now
+    --- (the unit may already be gone on crash/death, so the existence check would drop the time)
+    function ExperienceManager:flushPlaytime(player_name, confirmed)
         local tick = ExperienceManager.session_tick[player_name]
         local user = ExperienceManager.user_data[player_name]
         if not tick or not user then return end
-        local unit = Unit.getByName(ExperienceManager.session_unit[player_name] or "")
-        if not (unit and unit:isExist() and unit:getPlayerName() == player_name) then
+        local unit = not confirmed and Unit.getByName(ExperienceManager.session_unit[player_name] or "")
+        if not confirmed and not (unit and unit:isExist() and unit:getPlayerName() == player_name) then
             ExperienceManager.session_tick[player_name] = nil
             return
         end
@@ -130,7 +132,7 @@ do
     local function onPlayerLost(player_name, stat)
         local user = ExperienceManager.user_data[player_name]
         if not user then return end
-        ExperienceManager:flushPlaytime(player_name)
+        ExperienceManager:flushPlaytime(player_name, true)
         ExperienceManager.session_tick[player_name] = nil
         if not ExperienceManager.lost_this_life[player_name] then
             ExperienceManager.lost_this_life[player_name] = true
@@ -217,7 +219,7 @@ do
         and event.initiator and event.initiator.getPlayerName and event.initiator:getPlayerName() then
             local player_name = event.initiator:getPlayerName()
             if event.id == world.event.S_EVENT_PLAYER_LEAVE_UNIT and not event.initiator:inAir() then
-                ExperienceManager:flushPlaytime(player_name)
+                ExperienceManager:flushPlaytime(player_name, true)
                 ExperienceManager.session_tick[player_name] = nil
             elseif event.id == world.event.S_EVENT_PLAYER_LEAVE_UNIT then
                 onPlayerLost(player_name, StatTypes.AIR_LEAVES)
