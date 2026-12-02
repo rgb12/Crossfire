@@ -355,6 +355,8 @@ SAM_TYPES = {
 ---@enum StatTypes
 StatTypes = {
     DEATHS = "Deaths",
+    EJECTIONS = "Ejections",
+    AIR_LEAVES = "Air slot exits",
     AIR_KILLS = "Air kills",
     AD_KILLS = "Air defense kills",
     GROUND_KILLS = "Ground kills",
@@ -368,6 +370,8 @@ StatTypes = {
 -- Display order of the stats list
 StatTypesOrder = {
     StatTypes.DEATHS,
+    StatTypes.EJECTIONS,
+    StatTypes.AIR_LEAVES,
     StatTypes.AIR_KILLS,
     StatTypes.AD_KILLS,
     StatTypes.GROUND_KILLS,

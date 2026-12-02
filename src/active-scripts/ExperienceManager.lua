@@ -126,14 +126,15 @@ do
 
     --- Ends the playtime session and counts the airframe as lost (once per life)
     ---@param player_name string
-    local function onPlayerLost(player_name)
+    ---@param stat StatTypes
+    local function onPlayerLost(player_name, stat)
         local user = ExperienceManager.user_data[player_name]
         if not user then return end
         ExperienceManager:flushPlaytime(player_name)
         ExperienceManager.session_tick[player_name] = nil
         if not ExperienceManager.lost_this_life[player_name] then
             ExperienceManager.lost_this_life[player_name] = true
-            ExperienceManager:addStat(user, StatTypes.DEATHS, 1)
+            ExperienceManager:addStat(user, stat, 1)
         end
     end
 
@@ -218,8 +219,12 @@ do
             if event.id == world.event.S_EVENT_PLAYER_LEAVE_UNIT and not event.initiator:inAir() then
                 ExperienceManager:flushPlaytime(player_name)
                 ExperienceManager.session_tick[player_name] = nil
+            elseif event.id == world.event.S_EVENT_PLAYER_LEAVE_UNIT then
+                onPlayerLost(player_name, StatTypes.AIR_LEAVES)
+            elseif event.id == world.event.S_EVENT_EJECTION then
+                onPlayerLost(player_name, StatTypes.EJECTIONS)
             else
-                onPlayerLost(player_name)
+                onPlayerLost(player_name, StatTypes.DEATHS)
             end
         end
 
