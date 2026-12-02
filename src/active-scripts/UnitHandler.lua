@@ -403,7 +403,7 @@ do
         if zone.side == coalition.side.BLUE then
             country_name_id = country.id.CJTF_BLUE
             stats.blue_farp_zones = stats.blue_farp_zones +1
-        else 
+        else
             country_name_id = country.id.CJTF_RED
             stats.red_farp_zones = stats.red_farp_zones +1
         end
@@ -480,7 +480,7 @@ do
             x = base_x + Config.farp_assets.vehicles.offset_x,
             y = base_y + Config.farp_assets.vehicles.offset_y
         }
-        
+
         -- Vehicle group
         local group_template_name_side
         if zone.side == coalition.side.RED then
@@ -552,6 +552,8 @@ do
                     stocks = {
                         StockTypes.CARGO_AIRCRAFT,
                         StockTypes.AG_AIRCRAFT,
+                        StockTypes.VSTOL_AIRCRAFT,
+                        StockTypes.STOL_AIRCRAFT
                     },
                 },
                 {
@@ -577,6 +579,21 @@ do
                     },
                 },
             }
+
+        -- No helicopters before the Early Cold War (e.g. WW2)
+        if EraSystem.isHelicopterEraCapable() then
+            table.insert(possible_stocks_rnd, {
+                out_text = "Logistics and Attack Helicopter Equipment",
+                stocks = {
+                    StockTypes.FARP_MISSILES,
+                    StockTypes.FARP_AG_ROCKETS,
+                    StockTypes.FARP_GUNS,
+                    StockTypes.FARP_MISC,
+                    StockTypes.FARP_GUIDED_BOMBS,
+                    StockTypes.FARP_BOMBS,
+                },
+            })
+        end
 
         if not stock_types then
             stock_types = stock_types or {}
@@ -610,7 +627,15 @@ do
                 [StockTypes.ECM] = "ECM Equipment",
                 [StockTypes.TGP] = "TGP",
                 [StockTypes.MISC] = "Misc Equipment",
+                [StockTypes.FARP_MISSILES] = "Helicopter Missiles",
+                [StockTypes.FARP_AG_ROCKETS] = "Helicopter Rockets",
+                [StockTypes.FARP_GUNS] = "Helicopter Guns",
+                [StockTypes.FARP_MISC] = "Helicopter Equipment",
+                [StockTypes.FARP_GUIDED_BOMBS] = "Helicopter Guided Bombs",
+                [StockTypes.FARP_BOMBS] = "Helicopter Bombs",
                 [StockTypes.INITIAL] = "Initial Stock Package",
+                [StockTypes.VSTOL_AIRCRAFT] = "VSTOL Aircraft",
+                [StockTypes.STOL_AIRCRAFT] = "STOL Aircraft",
             }
             for _, stock in ipairs(chosen_stocks) do
                 if out_text ~= "" then out_text = out_text .. ", " end
@@ -624,7 +649,7 @@ do
 
             MissionLogger:info(prefix .. " Resupply airdrop delivered at " .. airbase_name)
 
-            
+
             if side == coalition.side.RED then
                 WarehouseManager:attributeAirbaseStock(airbase_name, coalition.side.RED, chosen_stocks or {StockTypes.INITIAL})
             else

@@ -8,7 +8,7 @@
     Some values contain *, this symbol represents multiplication.
     Ex: 5*60 = 300 seconds, or 5 minutes.
 
-    Do not remove the commas at the end of each line. For example: 
+    Do not remove the commas at the end of each line. For example:
         enable = true,  <--- comma must be here
     Refer to the comments for details on each field
     Comments start with "--"
@@ -18,7 +18,7 @@
 -- (value)
 Config = {
     -- (int) config version should not be edited unless comprehensively understood
-    _config_file_version = 4,
+    _config_file_version = 5,
     -- (int) mission version should not be edited unless comprehensively understood
     _mission_version = 7,
     -- (bool) development setting, set to false to prevent the mission from loading
@@ -317,8 +317,10 @@ Config = {
                 "F-14A-135-GR",
                 "JF-17",
                 "AH-64D_BLK_II",
+                "Ka-50",
                 "Ka-50_3",
                 "Mi-24P",
+                "Mi-8MT",
                 "SA342L",
                 "SA342M",
                 "Su-25",
@@ -359,6 +361,8 @@ Config = {
                 "FA-18C_hornet",
                 "M-2000C",
                 "AV8BNA",
+                "Ka-50",
+                "Ka-50_3",
                 "JF-17",
                 "Su-25",
                 "A-10A",
@@ -377,6 +381,8 @@ Config = {
                 "FA-18C_hornet",
                 "M-2000C",
                 "AV8BNA",
+                "Ka-50",
+                "Ka-50_3",
                 "JF-17",
                 "AH-64D_BLK_II",
                 "Su-25",
@@ -614,6 +620,10 @@ Config = {
             AA_AIRCRAFT = 1400,
             -- (int) Air-to-ground focused aircraft
             AG_AIRCRAFT = 1400,
+            -- (int) Air-to-ground focused VSTOL aircraft
+            VSTOL_AIRCRAFT = 1400,
+            -- (int) Air-to-ground focused STOL aircraft
+            STOL_AIRCRAFT = 1400,
             -- (int) Multirole aircraft
             MULTIROLE_AIRCRAFT = 1700,
             -- (int) Reconnaissance aircraft
@@ -970,7 +980,7 @@ Config = {
         min_cleareance_dist_for_awacs = 70*1000
     },
 
-    -- (table) 
+    -- (table)
     hunt = {
         -- (bool) enables/disables the "hunt experienced players" feature. When
         -- enabled, CAP flights of the sides below are tasked to eliminate enemy
@@ -1310,6 +1320,7 @@ Config = {
         aircraft_types = {
             "C-130J-30",
             "AV8BNA",
+            "AJS37",
         },
         -- (int) (seconds) time the aircraft must hold position once stopped
         hold_time = 60,
@@ -1402,6 +1413,27 @@ Config = {
         tier_3 = 0.25,
         -- (number) % of supplies to tier 4 airbases
         tier_4 = 0.40,
+    },
+
+    -- (table) Minimum AI payload stock per airbase. Executed after mission generation
+    -- and AI resupplies
+    ai_payload_floor = {
+        -- (bool) on/off switch for the payload floor
+        enable = true,
+        -- (int) sorties per task type guaranteed at each red airbase, by tier
+        red = {
+            tier_1 = 1,
+            tier_2 = 2,
+            tier_3 = 2,
+            tier_4 = 3,
+        },
+        -- (int) sorties per task type guaranteed at each blue airbase, by tier
+        blue = {
+            tier_1 = 0,
+            tier_2 = 0,
+            tier_3 = 0,
+            tier_4 = 0,
+        },
     },
 
     -- (table)
@@ -1508,7 +1540,7 @@ Config = {
         frontline_linestyle = 1,
     },
     enable_frontline = true,
-    
+
 }
 
 -- (ignore)
@@ -1548,7 +1580,7 @@ stats = {
 
 
 -- This table allows you to link the in-mission groups to the script logic
--- Group names from the mission editor. 
+-- Group names from the mission editor.
 GroupData = {
     COMMON_ASSETS = {
         BLUE = {
