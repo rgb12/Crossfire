@@ -28,6 +28,7 @@ do
             local group = Group.getByName(enroute.group_name)
             local lead = group and group:isExist() and group:getUnit(1)
             if lead
+            and lead:inAir()
             and enroute.side == side_sending_capture
             and (enroute.ai_task_type == AITaskTypes.CAPTURE_HELO or enroute.ai_task_type == AITaskTypes.REINFORCEMENT_HELO)
             and not enroute.aborted
