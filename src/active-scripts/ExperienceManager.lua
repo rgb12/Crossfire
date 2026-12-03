@@ -11,7 +11,7 @@ do
     ---@field rank string
     ---@field unclaimed_tokens number
     ---@field unclaimed_xp number
-    ---@field stats table|nil {total={}, month={period=..}, week={period=..}, day={period=..}}, keys = StatTypes
+    ---@field stats table|nil
 
     ---@type UserData[]
     ExperienceManager.user_data = {}
@@ -63,30 +63,16 @@ do
     ExperienceManager.lost_this_life = {} -- [player_name] = true, once the airframe is counted as lost
     ExperienceManager.session_unit = {}
 
-    --- Current period indices (UTC), nil when os is sanitized (no real date available)
-    ---@return table|nil
-    local function currentPeriods()
-        if not (os and os.time and os.date) then return nil end
-        local day = math.floor(os.time() / 86400)
-        local d = os.date("!*t")
-        return { day = day, week = math.floor((day + 3) / 7), month = d.year * 12 + d.month }
-    end
-
-    --- Creates missing tables and resets month/week/day buckets whose period changed
+    --- Creates the stats table if missing (migrates the old {total=, month=, week=, day=} layout)
     ---@param user UserData
-    ---@return table|nil periods
-    local function rollStats(user)
-        user.stats = user.stats or {}
-        user.stats.total = user.stats.total or {}
-        local periods = currentPeriods()
-        if periods then
-            for _, period in ipairs({ "month", "week", "day" }) do
-                if not user.stats[period] or user.stats[period].period ~= periods[period] then
-                    user.stats[period] = { period = periods[period] }
-                end
-            end
+    ---@return table stats
+    local function ensureStats(user)
+        if type(user.stats) ~= "table" then
+            user.stats = {}
+        elseif type(user.stats.total) == "table" then
+            user.stats = user.stats.total
         end
-        return periods
+        return user.stats
     end
 
     ---@param user UserData
@@ -94,12 +80,8 @@ do
     ---@param amount number|nil
     function ExperienceManager:addStat(user, stat, amount)
         if not user then return end
-        amount = amount or 1
-        local buckets = { "total" } -- revert to total if os not available
-        if rollStats(user) then buckets = { "total", "month", "week", "day" } end
-        for _, b in ipairs(buckets) do
-            user.stats[b][stat] = (user.stats[b][stat] or 0) + amount
-        end
+        local stats = ensureStats(user)
+        stats[stat] = (stats[stat] or 0) + (amount or 1)
     end
 
     --- Adds time spent in slot since the last flush to PLAYTIME
@@ -152,22 +134,13 @@ do
     ---@return string
     function ExperienceManager:formatStats(user)
         ExperienceManager:flushPlaytime(user.name)
-        local buckets, headers = { "total" }, { "TOTAL" }
-        if rollStats(user) then
-            buckets, headers = { "total", "month", "week", "day" }, { "TOTAL", "MONTH", "WEEK", "DAY" }
-        end
+        local stats = ensureStats(user)
 
-        local lines = { "< Statistics >", "", string.format("%-18s", "") }
-        for _, h in ipairs(headers) do lines[3] = lines[3] .. string.format("%10s", h) end
-
+        local lines = { "< Statistics >", "" }
         for _, stat in ipairs(StatTypesOrder) do
-            local line = string.format("%-18s", stat)
-            for _, b in ipairs(buckets) do
-                local v = user.stats[b][stat] or 0
-                local text = (stat == StatTypes.PLAYTIME) and formatDuration(v) or tostring(v)
-                line = line .. string.format("%10s", text)
-            end
-            lines[#lines + 1] = line
+            local v = stats[stat] or 0
+            local text = (stat == StatTypes.PLAYTIME) and formatDuration(v) or tostring(v)
+            lines[#lines + 1] = stat .. ": " .. text
         end
         return table.concat(lines, "\n")
     end
