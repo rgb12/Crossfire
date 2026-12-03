@@ -762,6 +762,23 @@ do
     "Copper Shield","Desert Sentry"
 }
 
+    ---@param unit Unit|nil
+    ---@return vec3
+    function OperationManager:getOperationAnchor(unit)
+        if unit and unit.isExist and unit:isExist() then
+            return unit:getPoint()
+        end
+        return self.home_airbase.zone.point
+    end
+
+    ---@param zone ZoneHandler
+    ---@return boolean
+    function OperationManager:isConsideredDeep(zone)
+        local _, depth = zone:getClosestZone(self.side)
+        if not depth then return false end
+        return depth > (Config.operations.deep_recon_min_depth or 60000)
+    end
+
     function OperationManager:generateOperations()
         -- Performance optimization: Use cached operations if recently generated
         local current_time = timer.getTime()
@@ -829,9 +846,13 @@ do
 
                     -- RECON is only valid for undiscovered enemy zones.
                     local is_discovered = discovered_zones_set[op.target_zone_name] == true
-                    if (op.type == OperationTypes.RECON or op.type == OperationTypes.DEEP_RECON) and is_discovered then
+                    local is_recon = op.type == OperationTypes.RECON or op.type == OperationTypes.DEEP_RECON
+                    if is_recon and is_discovered then
                         remove_op = true
-                    elseif op.type ~= OperationTypes.RECON and op.type ~= OperationTypes.DEEP_RECON and not is_discovered then
+                    elseif not is_recon and not is_discovered then
+                        remove_op = true
+                    elseif is_recon and (op.type == OperationTypes.DEEP_RECON) ~= self:isConsideredDeep(zone) then
+                        -- A front moved: regenerate with the right RECON/DEEP_RECON flavour
                         remove_op = true
                     end
                 end
@@ -849,16 +870,12 @@ do
             then
                 -- RECON over enemy zones
                 if zone.side == enemy_coalition and not discovered_zones_set[zone.name] then
-
-                    local closest_enemy_zone,d = self.home_airbase:getClosestZone(enemy_coalition)
-
-
-                    if closest_enemy_zone and d and mist.utils.get2DDist(reference_pos, zone.zone.point) > 2*d then
-                        local op = self:createDEEPRECONOperation(zone)
-                        table.insert(self.available_operations, op)
+                    -- Depth is measured from the nearest friendly zone, so every front
+                    -- (main front, carrier beachhead, ...) gets shallow RECON near its own line
+                    if self:isConsideredDeep(zone) then
+                        table.insert(self.available_operations, self:createDEEPRECONOperation(zone))
                     else
-                        local op = self:createRECONOperation(zone)
-                        table.insert(self.available_operations, op)
+                        table.insert(self.available_operations, self:createRECONOperation(zone))
                     end
                 end
 
@@ -2517,10 +2534,11 @@ do
         local unit_type = unit:getTypeName()
         local unit_id = unit:getID()
 
-        -- Sort by distance from home base. Operations without a known point (CSAR) go last,
-        -- which keeps the comparator a strict ordering.
-        local home_point = self.home_airbase.zone.point
+        -- Sort by distance from the requesting player, so each pilot is offered the front
+        -- they are actually on
+        local anchor = self:getOperationAnchor(unit)
         local sort_distance = {}
+        local ordered_ops = {}
         for _, op in ipairs(self.available_operations) do
             local point
             if op.type == OperationTypes.ESCORT then
@@ -2529,14 +2547,15 @@ do
                 local zone = ZoneHandler.getFromName(op.target_zone_name)
                 point = zone and zone.zone and zone.zone.point
             end
-            sort_distance[op] = point and mist.utils.get2DDist(home_point, point) or math.huge
+            sort_distance[op] = point and mist.utils.get2DDist(anchor, point) or math.huge
+            table.insert(ordered_ops, op)
         end
-        table.sort(self.available_operations, function(a, b)
+        table.sort(ordered_ops, function(a, b)
             return sort_distance[a] < sort_distance[b]
         end)
 
         -- Filter operations based on aircraft_filter configuration
-        for _, op in ipairs(self.available_operations) do
+        for _, op in ipairs(ordered_ops) do
             local is_allowed = true
 
             -- Do not offer pilots an escort of their own operation
