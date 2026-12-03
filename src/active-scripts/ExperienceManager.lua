@@ -11,6 +11,7 @@ do
     ---@field rank string
     ---@field unclaimed_tokens number
     ---@field unclaimed_xp number
+    ---@field stats table|nil
 
     ---@type UserData[]
     ExperienceManager.user_data = {}
@@ -58,6 +59,93 @@ do
     end
 
 
+    ExperienceManager.session_tick = {}   -- [player_name] = timer.getTime(), of last playtime flush
+    ExperienceManager.lost_this_life = {} -- [player_name] = true, once the airframe is counted as lost
+    ExperienceManager.session_unit = {}
+
+    --- Creates the stats table if missing (migrates the old {total=, month=, week=, day=} layout)
+    ---@param user UserData
+    ---@return table stats
+    local function ensureStats(user)
+        if type(user.stats) ~= "table" then
+            user.stats = {}
+        elseif type(user.stats.total) == "table" then
+            user.stats = user.stats.total
+        end
+        return user.stats
+    end
+
+    ---@param user UserData
+    ---@param stat StatTypes
+    ---@param amount number|nil
+    function ExperienceManager:addStat(user, stat, amount)
+        if not user then return end
+        local stats = ensureStats(user)
+        stats[stat] = (stats[stat] or 0) + (amount or 1)
+    end
+
+    --- Adds time spent in slot since the last flush to PLAYTIME
+    ---@param player_name string
+    ---@param confirmed boolean|nil true when called from an event proving the player was in the unit until now
+    --- (the unit may already be gone on crash/death, so the existence check would drop the time)
+    function ExperienceManager:flushPlaytime(player_name, confirmed)
+        local tick = ExperienceManager.session_tick[player_name]
+        local user = ExperienceManager.user_data[player_name]
+        if not tick or not user then return end
+        local unit = not confirmed and Unit.getByName(ExperienceManager.session_unit[player_name] or "")
+        if not confirmed and not (unit and unit:isExist() and unit:getPlayerName() == player_name) then
+            ExperienceManager.session_tick[player_name] = nil
+            return
+        end
+        local now = timer.getTime()
+        ExperienceManager:addStat(user, StatTypes.PLAYTIME, math.floor(now - tick))
+        ExperienceManager.session_tick[player_name] = now
+    end
+
+    function ExperienceManager:flushAllPlaytime()
+        for player_name, _ in pairs(ExperienceManager.session_tick) do
+            ExperienceManager:flushPlaytime(player_name)
+        end
+    end
+
+    --- Ends the playtime session and counts the airframe as lost (once per life)
+    ---@param player_name string
+    ---@param stat StatTypes
+    local function onPlayerLost(player_name, stat)
+        local user = ExperienceManager.user_data[player_name]
+        if not user then return end
+        ExperienceManager:flushPlaytime(player_name, true)
+        ExperienceManager.session_tick[player_name] = nil
+        if not ExperienceManager.lost_this_life[player_name] then
+            ExperienceManager.lost_this_life[player_name] = true
+            ExperienceManager:addStat(user, stat, 1)
+        end
+    end
+
+    ---@param seconds number
+    ---@return string
+    local function formatDuration(seconds)
+        local h = math.floor(seconds / 3600)
+        local m = math.floor((seconds % 3600) / 60)
+        return string.format("%dh%02dm", h, m)
+    end
+
+    ---@param user UserData
+    ---@return string
+    function ExperienceManager:formatStats(user)
+        ExperienceManager:flushPlaytime(user.name)
+        local stats = ensureStats(user)
+
+        local lines = { "< Statistics >", "" }
+        for _, stat in ipairs(StatTypesOrder) do
+            local v = stats[stat] or 0
+            local text = (stat == StatTypes.PLAYTIME) and formatDuration(v) or tostring(v)
+            lines[#lines + 1] = stat .. ": " .. text
+        end
+        return table.concat(lines, "\n")
+    end
+
+
     ---@param unit Unit
     ---@param landing_time number
     function ExperienceManager:debrief(unit, landing_time)
@@ -97,6 +185,24 @@ do
     function ExperienceManager.EventHandler:onEvent(event)
         if not Config.reward_system.enable then return end
 
+        -- Stats: airframe lost / player left slot
+        if (event.id == world.event.S_EVENT_CRASH or event.id == world.event.S_EVENT_DEAD
+        or event.id == world.event.S_EVENT_PILOT_DEAD or event.id == world.event.S_EVENT_EJECTION
+        or event.id == world.event.S_EVENT_PLAYER_LEAVE_UNIT)
+        and event.initiator and event.initiator.getPlayerName and event.initiator:getPlayerName() then
+            local player_name = event.initiator:getPlayerName()
+            if event.id == world.event.S_EVENT_PLAYER_LEAVE_UNIT and not event.initiator:inAir() then
+                ExperienceManager:flushPlaytime(player_name, true)
+                ExperienceManager.session_tick[player_name] = nil
+            elseif event.id == world.event.S_EVENT_PLAYER_LEAVE_UNIT then
+                onPlayerLost(player_name, StatTypes.AIR_LEAVES)
+            elseif event.id == world.event.S_EVENT_EJECTION then
+                onPlayerLost(player_name, StatTypes.EJECTIONS)
+            else
+                onPlayerLost(player_name, StatTypes.DEATHS)
+            end
+        end
+
         if event.id == world.event.S_EVENT_KILL then
             -- Adds XP to the player who made the kill
             local target = event.target
@@ -118,21 +224,27 @@ do
                 if target:hasAttribute('Planes') then
                     trigger.action.outTextForUnit(user.id,"Aircraft destroyed, +" .. Config.reward_system.xp_per_aircraft_destroyed .. "XP",5)
                     user.unclaimed_xp = user.unclaimed_xp + Config.reward_system.xp_per_aircraft_destroyed
+                    ExperienceManager:addStat(user, StatTypes.AIR_KILLS, 1)
                 elseif target:hasAttribute('Helicopters') then
                     trigger.action.outTextForUnit(user.id,"Helicopter destroyed, +" .. Config.reward_system.xp_per_helicopter_destroyed .. "XP",5)
                     user.unclaimed_xp = user.unclaimed_xp + Config.reward_system.xp_per_helicopter_destroyed
+                    ExperienceManager:addStat(user, StatTypes.AIR_KILLS, 1)
                 elseif target:hasAttribute('Infantry') then
                     trigger.action.outTextForUnit(user.id,"Infantry kill, +" .. Config.reward_system.xp_per_infantry_kill .. "XP",5)
                     user.unclaimed_xp = user.unclaimed_xp + Config.reward_system.xp_per_infantry_kill
+                    ExperienceManager:addStat(user, StatTypes.GROUND_KILLS, 1)
                 elseif (target:hasAttribute('SAM SR') or target:hasAttribute('SAM TR') or target:hasAttribute('IR Guided SAM')) then
                     trigger.action.outTextForUnit(user.id,"SAM unit kill, +" .. Config.reward_system.xp_per_sam_destroyed .. "XP",5)
                     user.unclaimed_xp = user.unclaimed_xp + Config.reward_system.xp_per_sam_destroyed
+                    ExperienceManager:addStat(user, StatTypes.AD_KILLS, 1)
                 elseif target:hasAttribute('Ships') then
                     trigger.action.outTextForUnit(user.id,"Ship destroyed, +" .. Config.reward_system.xp_per_ship_sunk .. "XP",5)
                     user.unclaimed_xp = user.unclaimed_xp + Config.reward_system.xp_per_ship_sunk
+                    ExperienceManager:addStat(user, StatTypes.SHIP_KILLS, 1)
                 elseif target:hasAttribute('Ground Units') then
                     trigger.action.outTextForUnit(user.id,"Vehicle destroyed, +" .. Config.reward_system.xp_per_vehicle_destroyed .. "XP",5)
                     user.unclaimed_xp = user.unclaimed_xp + Config.reward_system.xp_per_vehicle_destroyed
+                    ExperienceManager:addStat(user, StatTypes.GROUND_KILLS, 1)
                 else return end
             end
         elseif event.id == world.event.S_EVENT_TAKEOFF then
@@ -144,10 +256,13 @@ do
                         take_off_time = timer.getTime()
                     }
                 end
+                ExperienceManager:addStat(ExperienceManager.user_data[player_name], StatTypes.TAKEOFFS, 1)
                 MissionLogger:info("USER: "..player_name .. " took off")
             end
         elseif event.id == world.event.S_EVENT_LAND then
             if event.initiator and event.initiator.getPlayerName and event.initiator:getPlayerName() then
+
+                ExperienceManager:addStat(ExperienceManager.user_data[event.initiator:getPlayerName()], StatTypes.LANDINGS, 1)
 
                 local unit_name = event.initiator:getName()
                 local landing_time = timer.getTime()
@@ -247,6 +362,12 @@ do
 
         -- new spawn starts a new sortie
         ExperienceManager.airbone_users[user_name] = nil
+
+        -- stats: new life, new playtime session
+        ExperienceManager:flushPlaytime(user_name)
+        ExperienceManager.session_tick[user_name] = timer.getTime()
+        ExperienceManager.session_unit[user_name] = unit:getName()
+        ExperienceManager.lost_this_life[user_name] = nil
     end
 
     ---@param unit Unit
@@ -272,6 +393,7 @@ do
     function ExperienceManager:addXP(user, amount)
         if user and user.id then
             user.xp = user.xp + amount
+            if amount > 0 then ExperienceManager:addStat(user, StatTypes.XP_GAINED, amount) end
             -- check for rank up
             local new_rank = ExperienceManager:getRankfromXP(user.xp)
             if new_rank ~= user.rank then

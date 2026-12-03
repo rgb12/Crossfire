@@ -1050,6 +1050,7 @@ do
         if not PersistenceManager.user_data_file_path then return end
         if not JSON then return end
 
+        ExperienceManager:flushAllPlaytime()
         local file_content = cleanJSON(JSON:encode(constructUserData()))
 
         if file_content then
