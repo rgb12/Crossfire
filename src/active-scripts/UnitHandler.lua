@@ -408,21 +408,17 @@ do
         else
             country_name_id = country.id.CJTF_RED
         end
-        -- Increment stats only when the pad is created for the first time.
-        -- Keeps the numbers accurate if -logstats is run:
-        if not zone.linked_farp then
-            if zone.side == coalition.side.BLUE then
-                if zone.zone_type == ZoneTypes.FARP then
-                    stats.blue_farp_zones = stats.blue_farp_zones + 1
-                else
-                    stats.blue_roadbases = stats.blue_roadbases + 1
-                end
+        if zone.side == coalition.side.BLUE then
+            if zone.zone_type == ZoneTypes.FARP then
+                stats.blue_farp_zones = stats.blue_farp_zones + 1
             else
-                if zone.zone_type == ZoneTypes.FARP then
-                    stats.red_farp_zones = stats.red_farp_zones + 1
-                else
-                    stats.red_roadbases = stats.red_roadbases + 1
-                end
+                stats.blue_roadbases = stats.blue_roadbases + 1
+            end
+        else
+            if zone.zone_type == ZoneTypes.FARP then
+                stats.red_farp_zones = stats.red_farp_zones + 1
+            else
+                stats.red_roadbases = stats.red_roadbases + 1
             end
         end
 
