@@ -482,10 +482,11 @@ do
                     static_obj["dynamicSpawn"] = true
                     static_obj["allowHotStart"] = true
                     zone.linked_farp = static_name
+                else
+                    table.insert(zone.linked_statics, static_name)
                 end
 
                 mist.dynAddStatic(static_obj)
-                table.insert(zone.linked_statics, static_name)
             end
         end
 
