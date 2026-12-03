@@ -142,6 +142,9 @@ Config = {
         recon_duration = 120,
         -- (int) (meters)
         recon_distance_from_zone = 20000,
+        -- (int) (meters) undiscovered enemy zones farther than this from every friendly
+        -- zone are offered as deep recon recon instead of recon
+        deep_recon_min_depth = 60*1000,
         -- (int) (seconds)
         cap_duration = 8*60,
         -- (int) (meters)
