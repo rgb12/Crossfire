@@ -17,7 +17,7 @@ do
         if not EraSystem.isHelicopterEraCapable() then return end
 
         -- Prevent multiple helis being sent to the same target from different source zones
-        if EnrouteManager:findByToZone(to_zone, side_sending_capture, {AITaskTypes.CAPTURE_HELO}) then
+        if EnrouteManager:findByToZone(to_zone, side_sending_capture, {AITaskTypes.CAPTURE_HELO, AITaskTypes.REINFORCEMENT_HELO}) then
             return
         end
 
@@ -45,7 +45,7 @@ do
         local helo_group = Group.getByName(enroute_group.group_name)
         if not helo_group or not helo_group:isExist() then return false end
 
-        if enroute_group.ai_task_type == AITaskTypes.CAPTURE_HELO then
+        if enroute_group.ai_task_type == AITaskTypes.CAPTURE_HELO or enroute_group.ai_task_type == AITaskTypes.REINFORCEMENT_HELO then
             if zone_coal_check.side ~= coalition.side.NEUTRAL then return false end
 
             MissionLogger:info("Heli captured zone: " .. enroute_group.to_zone.zone.name)
@@ -76,7 +76,7 @@ do
         -- cooldown before sending capture group
         if now - zone.last_capture_attempt < Config.cooldown_before_capture_attempt then return false end
 
-        if EnrouteManager:findByToZone(zone, nil, {AITaskTypes.CAPTURE_HELO}) then return false end
+        if EnrouteManager:findByToZone(zone, nil, {AITaskTypes.CAPTURE_HELO, AITaskTypes.REINFORCEMENT_HELO}) then return false end
         if EnrouteManager:findByFromZone(zone, nil, {AITaskTypes.CAPTURE_HELO}) then return false end
 
         -- both sides have a chance to send capture group

@@ -214,9 +214,8 @@ do
             end
         end
 
-        if enroute_heli.ai_task_type == AITaskTypes.CAPTURE_HELO then
-            TheatreCommander.checkIfCaptureGroupArrived(enroute_heli)
-        elseif enroute_heli.ai_task_type == AITaskTypes.REINFORCEMENT_HELO then
+        if (enroute_heli.ai_task_type == AITaskTypes.CAPTURE_HELO or enroute_heli.ai_task_type == AITaskTypes.REINFORCEMENT_HELO)
+        and not TheatreCommander.checkIfCaptureGroupArrived(enroute_heli) then
             local zone_coal_check = ZoneHandler.getFromName(enroute_heli.to_zone.name)
 
             if zone_coal_check

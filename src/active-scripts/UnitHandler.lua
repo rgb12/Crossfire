@@ -125,6 +125,35 @@ do
         end
     end
 
+    ---@param enroute EnrouteObj
+    function UnitHandler.divertHeli(enroute)
+        local divert_zone = nil
+        for _, zone in ipairs(enroute.to_zone:filterZonesByDistance(enroute.side, {}, {}, false)) do
+            if zone.level < 4
+            and not EnrouteManager:findByToZone(zone, enroute.side, {AITaskTypes.REINFORCEMENT_HELO, AITaskTypes.CAPTURE_HELO}) then
+                divert_zone = zone
+                break
+            end
+        end
+
+        if divert_zone then
+            local heli_name = "Helicopter"
+            local group = Group.getByName(enroute.group_name)
+            local lead = group and group:isExist() and group:getUnit(1)
+            local callsign = lead and lead:getCallsign()
+            if callsign and callsign ~= "" then heli_name = callsign end
+            trigger.action.outTextForCoalition(enroute.side, "SITREP: " .. heli_name .. " inbound for " .. enroute.to_zone.name .. " diverted to " .. divert_zone.name, 10)
+            enroute.to_zone = divert_zone
+            TaskManager:setCAPTUREHELITask(enroute.group_name, enroute.side, divert_zone, enroute.from_zone)
+        elseif not enroute.from_zone.lha_source and enroute.from_zone.side == enroute.side then
+            UnitHandler.abortHeliCapture(enroute.group_name, enroute.from_zone)
+        else
+            local group = Group.getByName(enroute.group_name)
+            if group and group:isExist() then group:destroy() end
+            EnrouteManager:remove(enroute.group_name)
+        end
+    end
+
     ---@param convoy_group Group
     ---@return boolean
     function UnitHandler.checkConvoyMoving(convoy_group)

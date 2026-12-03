@@ -640,6 +640,11 @@ do
                             end
                         end, {}, timer.getTime() + math.random(5, 10))
                     end
+                elseif (enroute.ai_task_type == AITaskTypes.CAPTURE_HELO or enroute.ai_task_type == AITaskTypes.REINFORCEMENT_HELO)
+                and not enroute.aborted
+                and self.side ~= coalition.side.NEUTRAL
+                and self.side ~= enroute.side then
+                    UnitHandler.divertHeli(enroute)
                 end
 
             end
