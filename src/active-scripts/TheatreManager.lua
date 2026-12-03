@@ -21,6 +21,36 @@ do
             return
         end
 
+        local closest_heli = nil
+        local closest_lead = nil
+        local closest_dist = Config.capture_helicopter_max_range
+        for _, enroute in ipairs(EnrouteManager.enroutes) do
+            local group = Group.getByName(enroute.group_name)
+            local lead = group and group:isExist() and group:getUnit(1)
+            if lead
+            and enroute.side == side_sending_capture
+            and (enroute.ai_task_type == AITaskTypes.CAPTURE_HELO or enroute.ai_task_type == AITaskTypes.REINFORCEMENT_HELO)
+            and not enroute.aborted
+            and enroute.to_zone.side == side_sending_capture then
+                local dist = mist.utils.get2DDist(lead:getPoint(), to_zone.zone.point)
+                if dist < closest_dist then
+                    closest_dist = dist
+                    closest_heli = enroute
+                    closest_lead = lead
+                end
+            end
+        end
+
+        if closest_heli and closest_lead then
+            local heli_name = "Helicopter"
+            local callsign = closest_lead:getCallsign()
+            if callsign and callsign ~= "" then heli_name = callsign end
+            trigger.action.outTextForCoalition(side_sending_capture, "SITREP: " .. heli_name .. " inbound for " .. closest_heli.to_zone.name .. " diverted to capture " .. to_zone.name, 10)
+            closest_heli.to_zone = to_zone
+            TaskManager:setCAPTUREHELITask(closest_heli.group_name, side_sending_capture, to_zone, closest_heli.from_zone)
+            return
+        end
+
         -- Capture Helicopter spawn
 
         timer.scheduleFunction(function ()
