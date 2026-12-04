@@ -584,6 +584,11 @@ do
                     zone.linked_farp = pad_name
                 end
             end
+            local airbase = zone.linked_farp and Airbase.getByName(zone.linked_farp)
+            if airbase then
+                airbase:autoCapture(false)
+                airbase:setCoalition(zone.side)
+            end
         end
 
         -- Spawn the Statics
