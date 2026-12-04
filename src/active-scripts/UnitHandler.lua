@@ -462,6 +462,7 @@ do
                 local static_obj = {
                     ["name"] = static_name,
                     ["type"] = static_data.type,
+                    ["country"] = country_name_id,
                     ["shape_name"] = static_data.shape_name,
                     ["x"] = static_point.x,
                     ["y"] = static_point.y,
@@ -477,7 +478,8 @@ do
                     static_obj["heliport_frequency"] = 127.5 + (callsign_id - 1)
                     static_obj["dynamicSpawn"] = true
                     static_obj["allowHotStart"] = true
-                    zone.linked_farp = static_name
+                    static_obj["name"] = "FARP " .. zone.name
+                    zone.linked_farp = static_obj["name"]
                 else
                     table.insert(zone.linked_statics, static_name)
                 end
