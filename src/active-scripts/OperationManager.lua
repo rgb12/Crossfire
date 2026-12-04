@@ -5,6 +5,7 @@
 ---@field status OperationStatus
 ---@field target_zone_name string
 ---@field operation_name string
+---@field escort_label string|nil
 ---@field assigned_player_id number | nil
 ---@field assigned_unit_name string | nil
 ---@field xp_reward number
@@ -21,9 +22,23 @@
 ---@field strategic_manifest_text string | nil
 ---@field aircraft_category string | nil
 ---@field time_limit_seconds number | nil
----@field deadline_time number | nil
+---@field deadline_time number | nil 
 ---@field operation_id string | nil
 ---@field marker_id number | nil
+---@field escort_source "AI"|"PLAYER"|nil who flies the escorted flight
+---@field escort_task_type string|nil AI task type or player operation type being escorted
+---@field planned_flight_id number|nil AI escort: id of the queued PlannedFlight
+---@field escorted_op_code number|nil PLAYER escort: code of the escorted player operation
+---@field escorted_group_name string|nil AI escort: group name once launched
+---@field escorted_unit_names string[]|nil units that must all survive (snapshot at launch/accept)
+---@field launch_abs_time number|nil AI escort: in-game time of day the flight launches
+---@field escort_departure_name string|nil
+---@field escort_destination_name string|nil
+---@field escort_aircraft_type string|nil
+---@field escort_aircraft_count number|nil
+---@field escort_launched boolean|nil
+---@field escort_airborne boolean|nil escorted flight has taken off at least once
+---@field escort_landed boolean|nil success recorded (landed at a friendly base, all alive)
 
 ---@class OperationManager
 ---@field side coalition.side
@@ -119,6 +134,116 @@ do
         return true
     end
 
+    ---In-game time of day as HH:MM.
+    ---@param abs_time number
+    ---@return string
+    local function formatClock(abs_time)
+        local t = math.floor(abs_time) % 86400
+        return string.format("%02d:%02d", math.floor(t / 3600), math.floor((t % 3600) / 60))
+    end
+
+    ---"Label         value" row for briefings.
+    ---@param label string
+    ---@param value string
+    ---@return string
+    local function briefRow(label, value)
+        return string.format("%-14s%s", label, value)
+    end
+
+    ---"ACTIVE OPERATION\nType  [Name]" header.
+    ---@param op Operation
+    ---@return string
+    local function activeOpHeader(op)
+        return string.format("ACTIVE OPERATION\n%s  [%s]", op.type, op.operation_name)
+    end
+
+    ---@param op Operation
+    ---@return string
+    local function formatObjectives(op)
+        local txt = "Objectives"
+        for i, obj in ipairs(op.objectives) do
+            txt = txt .. string.format("\n%d. %s", i, obj.description)
+        end
+        return txt
+    end
+
+    ---@param op Operation
+    ---@return string
+    local function escortKey(op)
+        return tostring(op.escort_source) .. ":" .. tostring(op.planned_flight_id or op.escorted_op_code)
+    end
+
+    ---@param op Operation
+    ---@return string e.g. "2x Su-25T (CAS)"
+    local function escortFlightLabel(op)
+        return string.format("%dx %s", op.escort_aircraft_count or 1,
+            op.escort_aircraft_type or "aircraft")
+    end
+
+    ---@param op Operation
+    ---@return boolean
+    function OperationManager:isOperationActive(op)
+        for _, active_op in ipairs(self.active_operations) do
+            if active_op == op then return true end
+        end
+        return false
+    end
+
+    ---Calls fn for the leader and every joint member whose unit still exists.
+    ---@param op Operation
+    ---@param fn fun(unit_id: number, unit: Unit)
+    function OperationManager:forEachParticipant(op, fn)
+        local participants = {}
+        if op.assigned_player_id and op.assigned_unit_name then
+            participants[op.assigned_player_id] = op.assigned_unit_name
+        end
+        for member_id, member_unit_name in pairs(op.joint_op_members or {}) do
+            participants[member_id] = member_unit_name
+        end
+        for unit_id, unit_name in pairs(participants) do
+            local unit = Unit.getByName(unit_name)
+            if unit and unit:isExist() then
+                fn(unit_id, unit)
+            end
+        end
+    end
+
+    ---@param op Operation
+    ---@param text string
+    ---@param duration number
+    ---@param sound string|nil
+    function OperationManager:notifyParticipants(op, text, duration, sound)
+        self:forEachParticipant(op, function(unit_id)
+            trigger.action.outTextForUnit(unit_id, text, duration)
+            if sound then trigger.action.outSoundForUnit(unit_id, sound) end
+        end)
+    end
+
+    ---@param op Operation
+    ---@param success boolean
+    ---@param reason string|nil failure reason (ignored on success)
+    ---@param duration number|nil
+    function OperationManager:announceOperationResult(op, success, reason, duration)
+        local name = string.upper(op.operation_name or "UNKNOWN")
+        local text
+        if success then
+            text = string.format("SITREP OPERATION %s success !", name)
+        else
+            text = string.format("SITREP OPERATION %s failed, %s", name, reason or "unknown reason")
+        end
+        trigger.action.outTextForCoalition(self.side, text, duration or 15)
+    end
+
+    ---First escorted unit still alive (the "lead" the tracker points to).
+    ---@param op Operation
+    ---@return Unit|nil
+    function OperationManager:getEscortedLead(op)
+        for _, unit_name in ipairs(op.escorted_unit_names or {}) do
+            local unit = Unit.getByName(unit_name)
+            if unit and unit:isExist() then return unit end
+        end
+        return nil
+    end
 
     ---@param operation Operation
     ---@return vec3|nil
@@ -127,6 +252,14 @@ do
 
         if operation.type == OperationTypes.CSAR then
             return operation.pilot_position
+        end
+
+        -- ESCORT: the escorted lead once it exists, the departure base before that.
+        if operation.type == OperationTypes.ESCORT then
+            local lead = self:getEscortedLead(operation)
+            if lead then return lead:getPoint() end
+            local departure = operation.escort_departure_name and ZoneHandler.getFromName(operation.escort_departure_name)
+            return departure and departure.zone and departure.zone.point or nil
         end
 
         local zone_tgt = ZoneHandler.getFromName(operation.target_zone_name)
@@ -227,6 +360,8 @@ do
         local label
         if active_op.type == OperationTypes.CSAR then
             label = string.format("%s - downed pilot", active_op.operation_name)
+        elseif active_op.type == OperationTypes.ESCORT then
+            label = string.format("%s (position at %s)", active_op.operation_name, formatClock(timer.getAbsTime()))
         else
             label = string.format("%s - %s", active_op.operation_name, active_op.type)
         end
@@ -263,6 +398,17 @@ do
             return
         end
 
+        if active_mission.type == OperationTypes.ESCORT then
+            local outtxt = string.format("%s\n\n%s\n\n%s\n\n%s",
+                activeOpHeader(active_mission),
+                self:formatEscortBriefing(active_mission),
+                briefRow("SITUATION", self:formatEscortStatus(active_mission, unit)),
+                formatObjectives(active_mission))
+            trigger.action.outTextForUnit(unit_id, outtxt, 60)
+            trigger.action.outSoundForUnit(unit_id, "radio_txrx.ogg")
+            return
+        end
+
         -- Handle CSAR operations differently
         if active_mission.type == OperationTypes.CSAR then
             if not active_mission.pilot_position then
@@ -270,28 +416,23 @@ do
                 self:cancelOperation(unit)
                 return
             end
-
+            
             local lat, lon = coord.LOtoLL(active_mission.pilot_position)
             local mgrs = coord.LLtoMGRS(lat, lon)
+            
+            local outtxt = activeOpHeader(active_mission) .. "\n\n" .. briefRow("Mission", "Rescue downed pilot")
 
-            local outtxt = string.format("ACTIVE OPERATION: %s\nType: %s\n\nMission: Rescue downed pilot",
-                active_mission.operation_name, active_mission.type)
-
-            outtxt = outtxt .. string.format("\n\nDowned pilot location:\n%s\n%s\nMGRS: %s",
+            outtxt = outtxt .. string.format("\n\nDowned pilot location\n%s\n%s\nMGRS %s",
                 mist.tostringLL(lat, lon, 2), mist.tostringLL(lat, lon, 2, true), mist.tostringMGRS(mgrs, 3))
 
-            outtxt = outtxt .. "\n\nObjectives:"
-            for i, obj in ipairs(active_mission.objectives) do
-                local status = ""--obj.completed and "[Completed]" or "[Pending]"
-                outtxt = outtxt .. string.format("\n%d. %s %s", i, obj.description, status)
-            end
+            outtxt = outtxt .. "\n\n" .. formatObjectives(active_mission)
 
             -- Show distance to pilot
             local player_pos = unit:getPoint()
             if player_pos and active_mission.pilot_position then
                 local dist = mist.utils.get2DDist(player_pos, active_mission.pilot_position)
-                outtxt = outtxt .. string.format("\n\nDistance to pilot: %.0fm", dist)
-                outtxt = outtxt .. string.format("\nRequired proximity: %dm", Config.operations.csar_rescue_radius or 50)
+                outtxt = outtxt .. "\n\n" .. briefRow("Distance", string.format("%.0fm", dist))
+                outtxt = outtxt .. "\n" .. briefRow("Required", string.format("%dm", Config.operations.csar_rescue_radius or 50))
             end
             trigger.action.outTextForUnit(unit_id, outtxt, 120)
             trigger.action.outSoundForUnit(unit_id, "radio_txrx.ogg")
@@ -310,28 +451,19 @@ do
         local lat, lon = coord.LOtoLL(target_point)
         local mgrs = coord.LLtoMGRS(lat, lon)
 
-        local outtxt = ""
-        if active_mission.type == OperationTypes.RECON or active_mission.type == OperationTypes.DEEP_RECON
-        or active_mission.type == OperationTypes.INTERCEPT then
-            outtxt = string.format("ACTIVE OPERATION: %s\nType: %s",
-            active_mission.operation_name, active_mission.type)
-        else
-            outtxt = string.format("ACTIVE OPERATION: %s\nType: %s\nTarget: %s",
-                active_mission.operation_name, active_mission.type, active_mission.target_zone_name)
+        local outtxt = activeOpHeader(active_mission)
+        if active_mission.type ~= OperationTypes.RECON and active_mission.type ~= OperationTypes.DEEP_RECON
+        and active_mission.type ~= OperationTypes.INTERCEPT then
+            outtxt = outtxt .. "\n\n" .. briefRow("Target", active_mission.target_zone_name)
         end
 
         if active_mission.type ~= OperationTypes.INTERCEPT then
-            outtxt = outtxt .. string.format("\n\nCoordinates:\n%s\n%s\nMGRS: %s\n%s",
+            outtxt = outtxt .. string.format("\n\nCoordinates\n%s\n%s\nMGRS %s\n%s",
                 mist.tostringLL(lat, lon, 5), mist.tostringLL(lat, lon, 5, true), mist.tostringMGRS(mgrs, 5),
                 self:formatElevation(target_point))
         end
 
-        outtxt = outtxt .. "\n\nObjectives:"
-        for i, obj in ipairs(active_mission.objectives) do
-            -- local status = obj.completed and "[Completed]" or "[Pending]"
-            local status = ""
-            outtxt = outtxt .. string.format("\n%d. %s %s", i, obj.description, status)
-        end
+        outtxt = outtxt .. "\n\n" .. formatObjectives(active_mission)
 
         trigger.action.outTextForUnit(unit_id, outtxt, 120)
         trigger.action.outSoundForUnit(unit_id, "radio_txrx.ogg")
@@ -339,6 +471,8 @@ do
 
     --- @param event table
     function OperationManager:onEvent(event)
+        self:onEscortEvent(event)
+
         if event.id == world.event.S_EVENT_DEAD or event.id == world.event.S_EVENT_CRASH or event.id == world.event.S_EVENT_PILOT_DEAD then
             if event.initiator and event.initiator.getPlayerName then
                 local dead_unit_name = event.initiator.unit_name or event.initiator:getName()
@@ -346,7 +480,7 @@ do
 
                 for i = #self.active_operations, 1, -1 do
                     local op = self.active_operations[i]
-
+                    
                     -- Check if dead player is the leader
                     if op.assigned_unit_name == dead_unit_name then
                         -- If joint operation and there are members, transfer leadership to first active member
@@ -372,16 +506,16 @@ do
                                         trigger.action.outTextForUnit(remaining_id, member_unit:getPlayerName() .. " is now the operation leader.", 10)
                                         trigger.action.outSoundForUnit(remaining_id, "radio_txrx.ogg")
                                     end
-
+                                    
                                     new_leader_found = true
                                     break
                                 end
                             end
-
+                            
                             -- If no new leader found, fail the operation
                             if not new_leader_found then
                                 op.status = OperationStatus.FAILED
-                                trigger.action.outTextForCoalition(self.side, "Operation " .. op.operation_name .. " failed: all operatives lost.", 15)
+                                self:announceOperationResult(op, false, "all operatives lost")
                                 if op.type == OperationTypes.STRATEGIC_AIRLIFT then
                                     self:cancelStrategicAirliftOperation(op, true)
                                 end
@@ -391,7 +525,7 @@ do
                         else
                             -- Solo operation - fail it
                             op.status = OperationStatus.FAILED
-                            trigger.action.outTextForCoalition(self.side, "SITREP: " .. op.operation_name .. " operation failed!.", 15)
+                            self:announceOperationResult(op, false, "operative lost")
                             if op.type == OperationTypes.STRATEGIC_AIRLIFT then
                                 self:cancelStrategicAirliftOperation(op, true)
                             end
@@ -427,7 +561,7 @@ do
                         -- Check if killer is the leader or any joint operation_type member
                         local killer_unit_name = event.initiator:getName()
                         local is_participant = false
-
+                        
                         if killer_unit_name == op.assigned_unit_name then
                             is_participant = true
                         elseif op.joint_op_members then
@@ -438,7 +572,7 @@ do
                                 end
                             end
                         end
-
+                        
                         if is_participant then
                             for _, obj in ipairs(op.objectives) do
                                 if obj.onKill and not obj.completed then
@@ -528,10 +662,10 @@ do
             if event.initiator and event.initiator.getName then
                 local unit_name = event.initiator:getName()
                 local unit_id = event.initiator:getID()
-
+                
                 for i = #self.active_operations, 1, -1 do
                     local op = self.active_operations[i]
-
+                    
                     -- Check if leaving player is the leader
                     if op.assigned_unit_name == unit_name then
                         -- If joint operation and there are members, transfer leadership
@@ -556,17 +690,17 @@ do
                                         trigger.action.outTextForUnit(remaining_id, member_unit:getPlayerName() .. " is now the operation leader.", 10)
                                         trigger.action.outSoundForUnit(remaining_id, "radio_txrx.ogg")
                                     end
-
+                                    
                                     new_leader_found = true
                                     break
                                 end
                             end
-
+                            
                             if not new_leader_found then
                                 op.status = OperationStatus.FAILED
-                                trigger.action.outTextForCoalition(self.side, op.type .. " Operation " .. op.operation_name .. " failed: all operatives left.", 15)
+                                self:announceOperationResult(op, false, "all operatives left")
                                 trigger.action.outSoundForCoalition(self.side, "radio_txrx.ogg")
-
+                                
                                 if op.type == OperationTypes.STRATEGIC_AIRLIFT then
                                     self:cancelStrategicAirliftOperation(op, true)
                                 end
@@ -576,7 +710,7 @@ do
                         else
                             -- Solo operation - fail it
                             op.status = OperationStatus.FAILED
-                            trigger.action.outTextForCoalition(self.side, op.type .. " " .. op.operation_name .. " operation failed, operative left.", 15)
+                            self:announceOperationResult(op, false, "operative left")
                             if op.type == OperationTypes.STRATEGIC_AIRLIFT then
                                 self:cancelStrategicAirliftOperation(op, true)
                             end
@@ -628,6 +762,23 @@ do
     "Copper Shield","Desert Sentry"
 }
 
+    ---@param unit Unit|nil
+    ---@return vec3
+    function OperationManager:getOperationAnchor(unit)
+        if unit and unit.isExist and unit:isExist() then
+            return unit:getPoint()
+        end
+        return self.home_airbase.zone.point
+    end
+
+    ---@param zone ZoneHandler
+    ---@return boolean
+    function OperationManager:isConsideredDeep(zone)
+        local _, depth = zone:getClosestZone(self.side)
+        if not depth then return false end
+        return depth > (Config.operations.deep_recon_min_depth or 60000)
+    end
+
     function OperationManager:generateOperations()
         -- Performance optimization: Use cached operations if recently generated
         local current_time = timer.getTime()
@@ -637,7 +788,7 @@ do
         end
         MissionLogger:info("Regenerating operations")
         self.last_generation_time = current_time
-
+        
         local reference_pos = self.home_airbase.zone.point
         local friendly_coalition = self.side
         local enemy_coalition = utils.getEnemyCoalition(friendly_coalition)
@@ -680,7 +831,8 @@ do
             -- If this zone is now Active (taken by a player), remove it from Available.
             if self:isZoneActive(op.target_zone_name) then
                 remove_op = true
-            elseif op.type ~= OperationTypes.CSAR then
+            elseif op.type ~= OperationTypes.CSAR and op.type ~= OperationTypes.ESCORT then
+                -- ESCORT offers follow the dispatcher queue instead (syncEscortOperations)
                 local zone = ZoneHandler.getFromName(op.target_zone_name)
                 if not zone then
                     remove_op = true
@@ -694,9 +846,13 @@ do
 
                     -- RECON is only valid for undiscovered enemy zones.
                     local is_discovered = discovered_zones_set[op.target_zone_name] == true
-                    if (op.type == OperationTypes.RECON or op.type == OperationTypes.DEEP_RECON) and is_discovered then
+                    local is_recon = op.type == OperationTypes.RECON or op.type == OperationTypes.DEEP_RECON
+                    if is_recon and is_discovered then
                         remove_op = true
-                    elseif op.type ~= OperationTypes.RECON and op.type ~= OperationTypes.DEEP_RECON and not is_discovered then
+                    elseif not is_recon and not is_discovered then
+                        remove_op = true
+                    elseif is_recon and (op.type == OperationTypes.DEEP_RECON) ~= self:isConsideredDeep(zone) then
+                        -- A front moved: regenerate with the right RECON/DEEP_RECON flavour
                         remove_op = true
                     end
                 end
@@ -714,16 +870,12 @@ do
             then
                 -- RECON over enemy zones
                 if zone.side == enemy_coalition and not discovered_zones_set[zone.name] then
-
-                    local closest_enemy_zone,d = self.home_airbase:getClosestZone(enemy_coalition)
-
-
-                    if closest_enemy_zone and d and mist.utils.get2DDist(reference_pos, zone.zone.point) > 2*d then
-                        local op = self:createDEEPRECONOperation(zone)
-                        table.insert(self.available_operations, op)
+                    -- Depth is measured from the nearest friendly zone, so every front
+                    -- (main front, carrier beachhead, ...) gets shallow RECON near its own line
+                    if self:isConsideredDeep(zone) then
+                        table.insert(self.available_operations, self:createDEEPRECONOperation(zone))
                     else
-                        local op = self:createRECONOperation(zone)
-                        table.insert(self.available_operations, op)
+                        table.insert(self.available_operations, self:createRECONOperation(zone))
                     end
                 end
 
@@ -830,7 +982,7 @@ do
                     end
                 end
 
-
+                
                 -- STRATEGIC AIRLIFT from any friendly zone to friendly airbase/FARP destinations
                 if Config.operations.strategic_airlift.enabled
                 and zone.side == friendly_coalition
@@ -860,7 +1012,7 @@ do
                     csar_count = csar_count + 1
                 end
             end
-
+            
             -- Create CSAR operations for pilots that don't have one yet
             while csar_count < #self.downed_pilots do
                 local csar_op = self:createCSAROperation()
@@ -1509,7 +1661,7 @@ do
                             return false
                         end
 
-
+                
                         if not self_obj.start_time then
                             self_obj.start_time = timer.getTime()
                             return false
@@ -1876,9 +2028,9 @@ do
 
                             local lat, lon = coord.LOtoLL(target_zone.zone.point)
                             local mgrs = coord.LLtoMGRS(lat, lon)
-
+                    
                             local outtxt = ""
-                            outtxt = outtxt .. string.format("\n\n%s\n%s\nMGRS: %s",
+                            outtxt = outtxt .. string.format("\n\n%s\n%s\nMGRS: %s", 
                             mist.tostringLL(lat, lon, 1), mist.tostringLL(lat, lon, 1, true), mist.tostringMGRS(mgrs, 3))
 
                             if mist.utils.get2DDist(zone.zone.point,player_pos) > self.radius then
@@ -1928,30 +2080,492 @@ do
         return op
     end
 
+    ---@param task_type string
+    ---@return boolean
+    function OperationManager:isEscortableTaskType(task_type)
+        local escort_config = Config.operations.escort
+        if not escort_config or not escort_config.enabled then return false end
+        return utils.tableContains(escort_config.allowed_task_types or {}, task_type)
+    end
+
+    ---@return table[]
+    local function buildEscortObjectives()
+        return {
+            {
+                description = "Protect the escorted flight until it lands at a friendly airbase with every aircraft intact.",
+                completed = false,
+                -- Success is recorded by the LAND event (onEscortEvent): AI flights
+                -- are despawned shortly after landing, so it cannot be polled.
+                check = function(_, _, op)
+                    return op.escort_landed == true
+                end
+            }
+        }
+    end
+
+    ---@param flight PlannedFlight
+    ---@return Operation
+    function OperationManager:createESCORTOperationForFlight(flight)
+        local escort_config = Config.operations.escort
+        local destination = flight.to_zone or flight.from_zone
+        ---@type Operation
+        local op = {
+            type = OperationTypes.ESCORT,
+            code = self:createOperationCode(),
+            status = OperationStatus.AVAILABLE,
+            xp_reward = math.random(escort_config.min_xp or 10, escort_config.max_xp or 14) * 100,
+            target_zone_name = "Escort Flight",
+            operation_name = operations_name[math.random(#operations_name)],
+            escort_label = "Escort - " .. flight.ai_task_type,
+            is_joint_op = true,
+            joint_op_leader_id = nil,
+            joint_op_leader_name = nil,
+            joint_op_members = {},
+            joint_op_join_code = nil,
+            escort_source = "AI",
+            escort_task_type = flight.ai_task_type,
+            planned_flight_id = flight.id,
+            launch_abs_time = flight.launch_abs_time,
+            escort_departure_name = flight.departure_zone and flight.departure_zone.name or nil,
+            escort_destination_name = destination and destination.name or nil,
+            escort_aircraft_type = flight.aircraft_type,
+            escort_aircraft_count = flight.aircraft_count,
+            objectives = buildEscortObjectives(),
+        }
+        return op
+    end
+
+    ---Player names flying an operation (leader first, then joint members).
+    ---@param op Operation
+    ---@return string[] unit_names, string[] player_names
+    function OperationManager:getOperationPlayerUnits(op)
+        local unit_names, player_names = {}, {}
+        local function add(unit_name)
+            local unit = unit_name and Unit.getByName(unit_name)
+            if unit and unit:isExist() then
+                table.insert(unit_names, unit_name)
+                table.insert(player_names, unit:getPlayerName() or unit_name)
+            end
+        end
+        add(op.assigned_unit_name)
+        for _, member_unit_name in pairs(op.joint_op_members or {}) do
+            add(member_unit_name)
+        end
+        return unit_names, player_names
+    end
+
+    ---@param escorted_op Operation
+    ---@return Operation|nil
+    function OperationManager:createESCORTOperationForPlayers(escorted_op)
+        local unit_names, player_names = self:getOperationPlayerUnits(escorted_op)
+        if #unit_names == 0 then return nil end
+        local lead = Unit.getByName(unit_names[1])
+        local escort_config = Config.operations.escort
+        local destination = ZoneHandler.getFromName(escorted_op.target_zone_name)
+        ---@type Operation
+        local op = {
+            type = OperationTypes.ESCORT,
+            code = self:createOperationCode(),
+            status = OperationStatus.AVAILABLE,
+            xp_reward = math.random(escort_config.min_xp or 10, escort_config.max_xp or 14) * 100,
+            target_zone_name = "Escort Flight",
+            operation_name = operations_name[math.random(#operations_name)],
+            escort_label = "Escort - " .. table.concat(player_names, "; "),
+            is_joint_op = true,
+            joint_op_leader_id = nil,
+            joint_op_leader_name = nil,
+            joint_op_members = {},
+            joint_op_join_code = nil,
+            escort_source = "PLAYER",
+            escort_task_type = escorted_op.type,
+            escorted_op_code = escorted_op.code,
+            escort_departure_name = nil,
+            escort_destination_name = destination and destination.name or nil,
+            escort_aircraft_type = lead and lead:getTypeName() or nil,
+            escort_aircraft_count = #unit_names,
+            objectives = buildEscortObjectives(),
+        }
+        return op
+    end
+
+    ---@param code number
+    ---@return Operation|nil
+    function OperationManager:findActiveOperationByCode(code)
+        for _, op in ipairs(self.active_operations) do
+            if op.code == code then return op end
+        end
+        return nil
+    end
+
+    ---@param flight PlannedFlight
+    ---@return boolean
+    function OperationManager:flightHasLiveEscort(flight)
+        if not flight.escort_code then return false end
+        local op = self:findActiveOperationByCode(flight.escort_code)
+        return op ~= nil and op.type == OperationTypes.ESCORT and op.planned_flight_id == flight.id
+    end
+
+    ---Is the escorted flight/operation of an offered escort still there?
+    ---@param op Operation
+    ---@param for_accept boolean|nil skip the min lead time (the offer was already shown)
+    ---@return boolean
+    function OperationManager:isEscortOfferValid(op, for_accept)
+        if op.escort_source == "AI" then
+            local flight = AICommander:findPlannedFlight(self.side, op.planned_flight_id)
+            if not flight or self:flightHasLiveEscort(flight) then return false end
+            local time_to_launch = flight.launch_time - timer.getTime()
+            if for_accept then return time_to_launch > 0 end
+            return time_to_launch >= (Config.operations.escort.min_lead_time or 0)
+        end
+
+        local escorted_op = op.escorted_op_code and self:findActiveOperationByCode(op.escorted_op_code)
+        if not escorted_op or escorted_op.type == OperationTypes.ESCORT
+        or escorted_op.status ~= OperationStatus.ACTIVE then
+            return false
+        end
+        local unit_names, player_names = self:getOperationPlayerUnits(escorted_op)
+        if #unit_names == 0 then return false end
+        -- Joint members may have joined since the offer was made
+        op.escort_label = "Escort - " .. table.concat(player_names, "; ")
+        op.escort_aircraft_count = #unit_names
+        return true
+    end
+
+    ---Keep the escort offers in line with the dispatcher queue and active player ops.
+    function OperationManager:syncEscortOperations()
+        for i = #self.available_operations, 1, -1 do
+            local op = self.available_operations[i]
+            if op.type == OperationTypes.ESCORT and not self:isEscortOfferValid(op) then
+                table.remove(self.available_operations, i)
+            end
+        end
+
+        local escort_config = Config.operations.escort
+        if not escort_config or not escort_config.enabled then return end
+
+        local offered = {}
+        for _, op in ipairs(self.available_operations) do
+            if op.type == OperationTypes.ESCORT then offered[escortKey(op)] = true end
+        end
+        for _, op in ipairs(self.active_operations) do
+            if op.type == OperationTypes.ESCORT then offered[escortKey(op)] = true end
+        end
+
+        local now = timer.getTime()
+        for _, flight in ipairs(AICommander:getPlannedFlights(self.side)) do
+            if not offered["AI:" .. tostring(flight.id)]
+            and not self:flightHasLiveEscort(flight)
+            and self:isEscortableTaskType(flight.ai_task_type)
+            and flight.launch_time - now >= (escort_config.min_lead_time or 0) then
+                table.insert(self.available_operations, self:createESCORTOperationForFlight(flight))
+            end
+        end
+
+        for _, active_op in ipairs(self.active_operations) do
+            if active_op.type ~= OperationTypes.ESCORT
+            and active_op.status == OperationStatus.ACTIVE
+            and not offered["PLAYER:" .. tostring(active_op.code)]
+            and self:isEscortableTaskType(active_op.type) then
+                local op = self:createESCORTOperationForPlayers(active_op)
+                if op then
+                    table.insert(self.available_operations, op)
+                end
+            end
+        end
+    end
+
+    ---@param op Operation
+    ---@return string
+    function OperationManager:formatEscortBriefing(op)
+        local lines = { briefRow("Flight", string.format("%s      %dx",
+            op.escort_aircraft_type or "aircraft", op.escort_aircraft_count or 1)) }
+        if op.escort_source == "AI" and op.launch_abs_time then
+            table.insert(lines, briefRow("Launch", formatClock(op.launch_abs_time)))
+            table.insert(lines, briefRow("Route", string.format("%s to and from %s",
+                op.escort_destination_name or "unknown", op.escort_departure_name or "nearest airbase")))
+        elseif op.escort_destination_name then
+            table.insert(lines, briefRow("Destination", op.escort_destination_name))
+        end
+        return table.concat(lines, "\n")
+    end
+
+    ---Bearing / range / altitude from a participant to the escorted lead.
+    ---@param op Operation
+    ---@param unit Unit participant
+    ---@return string
+    function OperationManager:formatEscortStatus(op, unit)
+        local lead = self:getEscortedLead(op)
+        if not lead then
+            if op.escort_source == "AI" and not op.escort_launched then
+                return "Awaiting launch"
+            end
+            return "No contact"
+        end
+
+        local lead_pos = lead:getPoint()
+        local own_pos = unit:getPoint()
+        ---@diagnostic disable-next-line: deprecated
+        local bearing = math.deg(math.atan2(lead_pos.z - own_pos.z, lead_pos.x - own_pos.x)) % 360
+        local range_nm = mist.utils.metersToNM(mist.utils.get2DDist(own_pos, lead_pos))
+
+        local alt_txt = "ALT ON GROUND"
+        if lead:inAir() then
+            local alt_ft = math.floor(mist.utils.metersToFeet(lead_pos.y) / 100 + 0.5) * 100
+            alt_txt = string.format("ALT %d ft", alt_ft)
+        end
+        return string.format("Lead BRG %03d / %.1f NM / %s", math.floor(bearing + 0.5) % 360, range_nm, alt_txt)
+    end
+
+    ---Accepting an escort: hook it to the queued flight, or start tracking the players.
+    ---@param op Operation
+    function OperationManager:activateEscort(op)
+        if op.escort_source == "AI" then
+            local flight = AICommander:findPlannedFlight(self.side, op.planned_flight_id)
+            if not flight then
+                self:failEscortOperation(op, "the escorted flight is no longer planned")
+                return
+            end
+            flight.escort_code = op.code
+            -- Launch from the base given in the briefing
+            flight.pin_departure = true
+            -- The escort op owns the flight's single callback slot
+            flight.on_launched = function(f)
+                self:onEscortedFlightLaunched(op, f)
+            end
+            flight.on_cancelled = function(_, reason)
+                self:failEscortOperation(op, "escorted flight cancelled (" .. tostring(reason) .. ")")
+            end
+            return
+        end
+
+        local escorted_op = self:findActiveOperationByCode(op.escorted_op_code)
+        op.escorted_unit_names = escorted_op and self:getOperationPlayerUnits(escorted_op) or {}
+        if #op.escorted_unit_names == 0 then
+            self:failEscortOperation(op, "escorted pilots no longer flying")
+            return
+        end
+        op.escort_launched = true
+        for _, unit_name in ipairs(op.escorted_unit_names) do
+            local unit = Unit.getByName(unit_name)
+            if unit and unit:isExist() and unit:inAir() then
+                op.escort_airborne = true
+            end
+        end
+        self:startEscortTracker(op)
+    end
+
+    ---@param op Operation
+    ---@param flight PlannedFlight
+    function OperationManager:onEscortedFlightLaunched(op, flight)
+        if not self:isOperationActive(op) then
+            self:releaseEscortFlight(op, flight)
+            return
+        end
+
+        op.escort_launched = true
+        op.escorted_group_name = flight.group_name
+        op.escorted_unit_names = {}
+        local group = flight.group_name and Group.getByName(flight.group_name)
+        if group and group:isExist() then
+            for _, unit in ipairs(group:getUnits() or {}) do
+                table.insert(op.escorted_unit_names, unit:getName())
+            end
+        end
+        if #op.escorted_unit_names == 0 then
+            self:failEscortOperation(op, "escorted flight could not be tracked")
+            return
+        end
+
+        local lead = Unit.getByName(op.escorted_unit_names[1])
+        op.escort_aircraft_count = #op.escorted_unit_names
+        op.escort_aircraft_type = (lead and lead:getTypeName()) or op.escort_aircraft_type
+        if flight.departure_zone and flight.pin_departure then
+            op.escort_departure_name = flight.departure_zone.name
+        end
+
+        self:notifyParticipants(op, string.format("%s: %s is starting up at %s",
+            op.operation_name, escortFlightLabel(op), op.escort_departure_name or "its airbase"), 15, "radio_txrx.ogg")
+        self:startEscortTracker(op)
+    end
+
+    ---Detach the escort from its queued flight so the flight launches normally.
+    ---@param op Operation
+    ---@param flight PlannedFlight|nil
+    function OperationManager:releaseEscortFlight(op, flight)
+        if op.escort_source ~= "AI" then return end
+        flight = flight or AICommander:findPlannedFlight(self.side, op.planned_flight_id)
+        if not flight or flight.escort_code ~= op.code then return end
+        flight.escort_code = nil
+        flight.pin_departure = false
+        flight.on_launched = nil
+        flight.on_cancelled = nil
+    end
+
+    ---@param op Operation
+    ---@param reason string
+    function OperationManager:failEscortOperation(op, reason)
+        if not self:isOperationActive(op) then return end
+        op.status = OperationStatus.FAILED
+        self:announceOperationResult(op, false, reason)
+        self:forEachParticipant(op, function(unit_id)
+            trigger.action.outSoundForUnit(unit_id, "chatter3.ogg")
+        end)
+        self:releaseEscortFlight(op)
+        self:removeOperationMarker(op)
+        for i = #self.active_operations, 1, -1 do
+            if self.active_operations[i] == op then
+                table.remove(self.active_operations, i)
+            end
+        end
+        MissionLogger:info(string.format("[ESCORT] %s (%s) failed: %s", op.operation_name, op.escort_label or "?", reason))
+    end
+
+    ---Reports bearing/range/altitude to every escort every tracker_interval seconds.
+    ---@param op Operation
+    function OperationManager:startEscortTracker(op)
+        local interval = Config.operations.escort.tracker_interval or 30
+        timer.scheduleFunction(function(_, time)
+            if MISSION_ENDED == true then return nil end
+            if op.escort_landed or not self:isOperationActive(op) then return nil end
+            self:escortTrackerTick(op)
+            if op.escort_landed or not self:isOperationActive(op) then return nil end
+            return time + interval
+        end, nil, timer.getTime() + 1)
+    end
+
+    ---@param op Operation
+    function OperationManager:escortTrackerTick(op)
+        local alive = 0
+        for _, unit_name in ipairs(op.escorted_unit_names or {}) do
+            local unit = Unit.getByName(unit_name)
+            if unit and unit:isExist() then
+                alive = alive + 1
+                if unit:inAir() then op.escort_airborne = true end
+            end
+        end
+        -- A unit that vanished without a death event (despawned, stuck-on-ramp
+        -- replacement, ...) cannot be protected anymore.
+        if alive < #(op.escorted_unit_names or {}) then
+            self:failEscortOperation(op, "contact lost with escorted flight")
+            return
+        end
+
+        self:forEachParticipant(op, function(unit_id, unit)
+            trigger.action.outTextForUnit(unit_id, op.operation_name .. "\n" .. briefRow("SITUATION", self:formatEscortStatus(op, unit)), 10)
+        end)
+    end
+
+    ---@param place Airbase|nil
+    ---@return boolean
+    function OperationManager:isFriendlyBase(place)
+        if not place or not place.getCoalition then return false end
+        return place:getCoalition() == self.side
+    end
+
+    ---@param op Operation
+    ---@return boolean
+    local function allEscortedAlive(op)
+        for _, unit_name in ipairs(op.escorted_unit_names or {}) do
+            local unit = Unit.getByName(unit_name)
+            if not unit or not unit:isExist() or unit:getLife() < 1 then return false end
+        end
+        return true
+    end
+
+    -- Built by loop so an event id missing from an older DCS build is skipped, not a nil key.
+    local escort_loss_events = {}
+    for _, event_name in ipairs({"S_EVENT_DEAD", "S_EVENT_CRASH", "S_EVENT_EJECTION", "S_EVENT_PILOT_DEAD", "S_EVENT_UNIT_LOST"}) do
+        if world.event[event_name] then
+            escort_loss_events[world.event[event_name]] = true
+        end
+    end
+
+    ---Success/failure of escort ops, driven by events on the escorted units.
+    ---@param event table
+    function OperationManager:onEscortEvent(event)
+        local id = event.id
+        if not (escort_loss_events[id] or id == world.event.S_EVENT_LAND
+        or id == world.event.S_EVENT_TAKEOFF or id == world.event.S_EVENT_PLAYER_LEAVE_UNIT) then
+            return
+        end
+        if not event.initiator or not event.initiator.getName then return end
+        local unit_name = event.initiator.unit_name or event.initiator:getName()
+        if not unit_name then return end
+
+        local completed = false
+        for i = #self.active_operations, 1, -1 do
+            local op = self.active_operations[i]
+            if op and op.type == OperationTypes.ESCORT and not op.escort_landed
+            and utils.tableContains(op.escorted_unit_names or {}, unit_name) then
+                if id == world.event.S_EVENT_TAKEOFF then
+                    op.escort_airborne = true
+                elseif id == world.event.S_EVENT_LAND then
+                    if op.escort_airborne and self:isFriendlyBase(event.place) and allEscortedAlive(op) then
+                        op.escort_landed = true
+                        completed = true
+                        local base_name = event.place.getName and event.place:getName() or "a friendly base"
+                        MissionLogger:info(string.format("[ESCORT] %s (%s) escorted flight landed at %s", op.operation_name, op.escort_label or "?", base_name))
+                    end
+                elseif id == world.event.S_EVENT_PLAYER_LEAVE_UNIT then
+                    self:failEscortOperation(op, "escorted pilot left the aircraft")
+                else
+                    self:failEscortOperation(op, "escorted aircraft lost")
+                end
+            end
+        end
+
+        -- Rewards are handed out by the regular objective check
+        if completed then
+            self:checkObjectives()
+        end
+    end
+
     ---@param unit Unit
     ---@param show_joint_op_only boolean|nil -- If true, only show operations that support joint operations
     function OperationManager:showAvailableOperations(unit, show_joint_op_only)
         if not unit or not unit:isExist() or not unit.getPlayerName or not unit.hasAttribute then return end
 
         self:generateOperations()
+        -- Not behind the generation cooldown: escort offers follow the dispatcher queue
+        self:syncEscortOperations()
 
         ---@type Operation[]
         local unit_supported_operations = {}
         local unit_type = unit:getTypeName()
+        local unit_id = unit:getID()
 
-        -- Filter operations based on distance from home base
-        table.sort(self.available_operations, function(a, b)
-            local zone_a = ZoneHandler.getFromName(a.target_zone_name)
-            local zone_b = ZoneHandler.getFromName(b.target_zone_name)
-            if not zone_a or not zone_b then return false end
-            local dist_a = mist.utils.get2DDist(self.home_airbase.zone.point, zone_a.zone.point)
-            local dist_b = mist.utils.get2DDist(self.home_airbase.zone.point, zone_b.zone.point)
-            return dist_a < dist_b
+        -- Sort by distance from the requesting player, so each pilot is offered the front
+        -- they are actually on
+        local anchor = self:getOperationAnchor(unit)
+        local sort_distance = {}
+        local ordered_ops = {}
+        for _, op in ipairs(self.available_operations) do
+            local point
+            if op.type == OperationTypes.ESCORT then
+                point = self:getOperationTargetPoint(op)
+            else
+                local zone = ZoneHandler.getFromName(op.target_zone_name)
+                point = zone and zone.zone and zone.zone.point
+            end
+            sort_distance[op] = point and mist.utils.get2DDist(anchor, point) or math.huge
+            table.insert(ordered_ops, op)
+        end
+        table.sort(ordered_ops, function(a, b)
+            return sort_distance[a] < sort_distance[b]
         end)
 
         -- Filter operations based on aircraft_filter configuration
-        for _, op in ipairs(self.available_operations) do
+        for _, op in ipairs(ordered_ops) do
             local is_allowed = true
+
+            -- Do not offer pilots an escort of their own operation
+            if op.type == OperationTypes.ESCORT and op.escorted_op_code then
+                local escorted_op = self:findActiveOperationByCode(op.escorted_op_code)
+                if escorted_op and (escorted_op.assigned_player_id == unit_id
+                or (escorted_op.joint_op_members and escorted_op.joint_op_members[unit_id])) then
+                    is_allowed = false
+                end
+            end
 
             -- Check if there's a filter for this operation type, if not allow it
             if Config.operations.aircraft_filter and Config.operations.aircraft_filter[op.type] then
@@ -1970,13 +2584,13 @@ do
                 table.insert(unit_supported_operations, op)
             end
         end
-
+        
 
         local outtext = "Available Operations"
         if #unit_supported_operations == 0 then
             outtext = "No operations available at this time."
         end
-
+        
 
         local operation_types_displayed = {}
         local operations_displayed = 0
@@ -1984,29 +2598,36 @@ do
             if operations_displayed >= 8 then
                 break
             end
+
+            local display_key = (op.type == OperationTypes.ESCORT) and (op.escort_label or op.operation_name) or op.type
             if show_joint_op_only and not op.is_joint_op then
                 -- Skip non-joint operations if filtering for joint ops only
-            elseif not utils.tableContains(operation_types_displayed, op.type) then
-                local tgt_zone = op.target_zone_name
-                if op.type == OperationTypes.RECON or op.type == OperationTypes.DEEP_RECON then
-                    tgt_zone = "Undiscovered Location"
-                elseif op.type == OperationTypes.CSAR then
-                    tgt_zone = "Emergency Rescue"
-                end
-
-                outtext = outtext .. string.format("\n\n %s - %s", op.type, tgt_zone)
-
-                for _, obj in ipairs(op.objectives) do
-                    outtext = outtext .. "\n - " .. obj.description
+            elseif not utils.tableContains(operation_types_displayed, display_key) then
+                if op.type == OperationTypes.ESCORT then
+                    local subject = (op.escort_label and op.escort_label:match("^Escort %- (.+)$"))
+                        or op.escort_task_type or "flight"
+                    outtext = outtext .. "\n\n " .. (op.escort_label or "Escort")
+                    outtext = outtext .. "\n - Escort " .. subject
+                        .. " until it lands at a friendly airbase with every aircraft intact."
+                else
+                    local tgt_zone = op.target_zone_name
+                    if op.type == OperationTypes.RECON or op.type == OperationTypes.DEEP_RECON then
+                        tgt_zone = "Undiscovered Location"
+                    elseif op.type == OperationTypes.CSAR then
+                        tgt_zone = "Emergency Rescue"
+                    end
+                    outtext = outtext .. string.format("\n\n %s - %s", op.type, tgt_zone)
+                    for _, obj in ipairs(op.objectives) do
+                        outtext = outtext .. "\n - " .. obj.description
+                    end
                 end
 
                 outtext = outtext .. "\n Reward: " .. (op.xp_reward or 500) .. " XP"
                 outtext = outtext .. "\n Operation code: " .. op.code
                 operations_displayed = operations_displayed + 1
-                table.insert(operation_types_displayed, op.type)
+                table.insert(operation_types_displayed, display_key)
             end
         end
-        local unit_id = unit:getID()
         trigger.action.outTextForUnit(unit_id, outtext, 30)
         trigger.action.outSoundForUnit(unit_id,"radio_txrx.ogg")
     end
@@ -2029,6 +2650,8 @@ do
 
                 if active_op.type == OperationTypes.STRATEGIC_AIRLIFT then
                     self:cancelStrategicAirliftOperation(active_op, true)
+                elseif active_op.type == OperationTypes.ESCORT then
+                    self:releaseEscortFlight(active_op)
                 elseif active_op.operation_id then
                     ctld.clearOperationContextForOperation(active_op.operation_id)
                 end
@@ -2040,7 +2663,7 @@ do
                 trigger.action.outTextForUnit(unit_id, "Operation " .. active_op.operation_name .. " cancelled.", 10)
                 return
             end
-
+            
             -- Check if this player is a joint op member
             if active_op.is_joint_op and active_op.joint_op_members and active_op.joint_op_members[unit_id] then
                 self:leaveJointOperation(unit, active_op)
@@ -2063,14 +2686,14 @@ do
 
         -- Check if player already has an active operation
         for _, active_op in ipairs(self.active_operations) do
-            if active_op.assigned_player_id == unit_id or
+            if active_op.assigned_player_id == unit_id or 
                (active_op.joint_op_members and active_op.joint_op_members[unit_id]) then
                 trigger.action.outTextForUnit(unit_id, "An operation is already active.", 10)
                 trigger.action.outSoundForUnit(unit_id,"radio_txrx.ogg")
                 return
             end
         end
-
+        
         -- Find the operation with matching join code
         local target_op = nil
         for _, active_op in ipairs(self.active_operations) do
@@ -2079,20 +2702,20 @@ do
                 break
             end
         end
-
+        
         if not target_op then
             trigger.action.outTextForUnit(unit_id, "Invalid joint operation join code.", 10)
             trigger.action.outSoundForUnit(unit_id,"radio_txrx.ogg")
             return
         end
-
+        
         -- Check if operation is still active (not completed/failed)
         if target_op.status ~= OperationStatus.ACTIVE then
             trigger.action.outTextForUnit(unit_id, "Operation is no longer active.", 10)
             trigger.action.outSoundForUnit(unit_id,"radio_txrx.ogg")
             return
         end
-
+        
         -- Verify leader still exists
         local leader_unit = Unit.getByName(target_op.assigned_unit_name)
         if not leader_unit or not leader_unit:isExist() then
@@ -2100,7 +2723,7 @@ do
             trigger.action.outSoundForUnit(unit_id,"radio_txrx.ogg")
             return
         end
-
+        
         -- Check max joint operation members
         local current_members = 1 -- leader
         if target_op.joint_op_members then
@@ -2108,20 +2731,20 @@ do
                 current_members = current_members + 1
             end
         end
-
+        
         local max_members = Config.operations.joint_op_max_members or 4
         if current_members >= max_members then
             trigger.action.outTextForUnit(unit_id, "Joint operation is at maximum operating capacity.", 10)
             trigger.action.outSoundForUnit(unit_id,"radio_txrx.ogg")
             return
         end
-
+        
         -- Add player to joint operation members
         if not target_op.joint_op_members then
             target_op.joint_op_members = {}
         end
         target_op.joint_op_members[unit_id] = unit:getName()
-
+        
         -- Notify all participants
         local join_msg = string.format("%s has joined Operation %s", unit:getPlayerName(), target_op.operation_name)
         trigger.action.outTextForUnit(target_op.assigned_player_id, join_msg, 10)
@@ -2132,11 +2755,11 @@ do
                 trigger.action.outSoundForUnit(member_id, "radio_txrx.ogg")
             end
         end
-
+        
         trigger.action.outSoundForUnit(unit_id,"chatter1.ogg")
         self:showActiveOperation(unit)
     end
-
+    
     ---@param unit Unit
     ---@param operation Operation|nil
     function OperationManager:leaveJointOperation(unit, operation)
@@ -2153,7 +2776,7 @@ do
                 end
             end
         end
-
+        
         if not target_op then
             trigger.action.outTextForUnit(unit_id, "You are not in a joint operation.", 10)
             trigger.action.outSoundForUnit(unit_id, "radio_txrx.ogg")
@@ -2171,13 +2794,13 @@ do
             trigger.action.outSoundForUnit(unit_id, "radio_txrx.ogg")
             return
         end
-
+        
         -- Remove player from joint operation members
         target_op.joint_op_members[unit_id] = nil
-
+        
         -- Notify all participants
         local leave_msg = string.format("%s has left Operation %s", unit:getPlayerName(), target_op.operation_name)
-
+        
         -- Notify leader if still exists
         local leader_unit = Unit.getByName(target_op.assigned_unit_name)
         if leader_unit and leader_unit:isExist() then
@@ -2190,12 +2813,12 @@ do
             trigger.action.outTextForUnit(member_id, leave_msg, 10)
             trigger.action.outSoundForUnit(member_id, "radio_txrx.ogg")
         end
-
+        
         self:applyLeaveTimeout(unit)
         trigger.action.outSoundForUnit(unit_id,"radio_txrx.ogg")
         trigger.action.outTextForUnit(unit_id, "You have left the joint operation.", 10)
     end
-
+    
     ---@param unit Unit
     function OperationManager:showJointOperationStatus(unit)
         if not unit or not unit.getPlayerName then return end
@@ -2204,7 +2827,7 @@ do
         -- Find if player is leader or member of a joint operation
         local player_op = nil
         local is_leader = false
-
+        
         for _, active_op in ipairs(self.active_operations) do
             if active_op.is_joint_op then
                 if active_op.assigned_player_id == unit_id then
@@ -2218,22 +2841,22 @@ do
                 end
             end
         end
-
+        
         if not player_op then
             trigger.action.outSoundForUnit(unit_id,"radio_txrx.ogg")
             trigger.action.outTextForUnit(unit_id, "You are not in a joint operation.", 10)
             return
         end
-
+        
         local outtext = string.format("Joint Operation %s\nType: %s", player_op.operation_name, player_op.type)
-
+        
         if is_leader then
             outtext = outtext .. string.format("\n\nJoin Code: %d", player_op.joint_op_join_code)
         end
-
+        
         -- List all participants
         outtext = outtext .. string.format("\n\nLeader: %s", player_op.joint_op_leader_name)
-
+        
         if player_op.joint_op_members then
             local member_count = 0
             for member_id, member_name in pairs(player_op.joint_op_members) do
@@ -2244,11 +2867,11 @@ do
                 end
             end
         end
-
+        
         -- Show bonus info
         local joint_op_bonus_pct = (Config.reward_system.joint_op_xp_bonus or 0.25) * 100
         outtext = outtext .. string.format("\n\nJoint Operation bonus: +%d%% XP", joint_op_bonus_pct)
-
+        
         trigger.action.outTextForUnit(unit_id, outtext, 30)
         trigger.action.outSoundForUnit(unit_id,"radio_txrx.ogg")
     end
@@ -2319,7 +2942,7 @@ do
             return
         end
 
-
+        
 
         -- Check if the target zone was taken by someone else between the time the menu was generated and now.
         -- Skip this check for CSAR operations
@@ -2347,6 +2970,13 @@ do
                 self:forceRegenerateOperations()
                 return
             end
+        end
+
+        if accepted_mission.type == OperationTypes.ESCORT and not self:isEscortOfferValid(accepted_mission, true) then
+            trigger.action.outTextForUnit(unit_id, "Operation Aborted: the escorted flight is no longer available.", 10)
+            trigger.action.outSoundForUnit(unit_id, "radio_txrx.ogg")
+            table.remove(self.available_operations, mission_index)
+            return
         end
 
         if accepted_mission.type == OperationTypes.STRATEGIC_AIRLIFT then
@@ -2388,7 +3018,9 @@ do
 
         -- For CSAR operations, handle differently
         local zone_tgt = nil
-        if accepted_mission.type == OperationTypes.CSAR then
+        if accepted_mission.type == OperationTypes.ESCORT then
+            -- No target zone: the escorted flight is the objective
+        elseif accepted_mission.type == OperationTypes.CSAR then
             -- CSAR doesn't need a zone, it uses pilot_position
             if not accepted_mission.pilot_position then
                 trigger.action.outTextForUnit(unit_id, "Error: Pilot position not found.", 10)
@@ -2404,7 +3036,7 @@ do
         accepted_mission.assigned_player_id = unit_id
         accepted_mission.assigned_unit_name = unit:getName()
         accepted_mission.operation_id = string.format("airlift_%d_%d", accepted_mission.code or 0, math.floor(timer.getTime()))
-
+        
         if accepted_mission.type == OperationTypes.STRATEGIC_AIRLIFT then
             local load_zone = ZoneHandler.getFromName(accepted_mission.load_zone_name)
             local target_zone = ZoneHandler.getFromName(accepted_mission.target_zone_name)
@@ -2469,10 +3101,28 @@ do
 
         table.insert(self.active_operations, accepted_mission)
 
+        if accepted_mission.type == OperationTypes.ESCORT then
+            self:activateEscort(accepted_mission)
+            -- activateEscort fails the op when the escorted flight vanished meanwhile
+            if not self:isOperationActive(accepted_mission) then return end
+        end
+
         local outtxt = string.format("\n%s Operation %s Initiated", accepted_mission.type, accepted_mission.operation_name)
 
+        if accepted_mission.type == OperationTypes.ESCORT then
+            outtxt = outtxt .. "\n\n" .. self:formatEscortBriefing(accepted_mission)
+            local meet_point = self:getOperationTargetPoint(accepted_mission)
+            if meet_point then
+                local lat, lon = coord.LOtoLL(meet_point)
+                local mgrs = coord.LLtoMGRS(lat, lon)
+                local label = (accepted_mission.escort_source == "AI" and not accepted_mission.escort_launched)
+                    and "Departure" or "Escorted lead position"
+                outtxt = outtxt .. string.format("\n\n%s\n%s\n%s\nMGRS: %s", label,
+                    mist.tostringLL(lat, lon, 4), mist.tostringLL(lat, lon, 4, true), mist.tostringMGRS(mgrs, 4))
+            end
+            outtxt = outtxt .. "\n\nBearing, range and altitude to the escorted lead are transmitted once it has launched."
         -- Handle CSAR-specific activation
-        if accepted_mission.type == OperationTypes.CSAR then
+        elseif accepted_mission.type == OperationTypes.CSAR then
             -- Spawn smoke at pilot location
             if not accepted_mission.smoke_spawned then
                 trigger.action.smoke(accepted_mission.pilot_position, trigger.smokeColor.Blue)
@@ -2481,7 +3131,7 @@ do
 
             local lat, lon = coord.LOtoLL(accepted_mission.pilot_position)
             local mgrs = coord.LLtoMGRS(lat, lon)
-            outtxt = outtxt .. string.format("\n\nApproximate pilot location:\n%s\n%s\nMGRS: %s",
+            outtxt = outtxt .. string.format("\n\nApproximate pilot location:\n%s\n%s\nMGRS: %s", 
                 mist.tostringLL(lat, lon, 4), mist.tostringLL(lat, lon, 4, true), mist.tostringMGRS(mgrs, 4))
             outtxt = outtxt .. "\n\nSmoke has been deployed near the pilot's location."
             outtxt = outtxt .. string.format("\n\nLand within %dm of the pilot to complete the rescue.", Config.operations.csar_rescue_radius or 50)
@@ -2557,9 +3207,9 @@ do
                 and timer.getTime() > op.deadline_time then
                     local leader_unit = Unit.getByName(op.assigned_unit_name)
                     if leader_unit and leader_unit:isExist() then
-                        trigger.action.outTextForUnit(leader_unit:getID(), "Strategic Airlift failed: mission timer expired.", 12)
                         trigger.action.outSoundForUnit(leader_unit:getID(), "chatter3.ogg")
                     end
+                    self:announceOperationResult(op, false, "mission timer expired")
                     self:cancelStrategicAirliftOperation(op, true)
                     self:removeOperationMarker(op)
                     table.remove(self.active_operations, i)
@@ -2570,9 +3220,12 @@ do
                 local player_unit = player_unit_for_cap or Unit.getByName(op.assigned_unit_name)
 
                 -- AIRDROP operations can be checked even if player unit doesn't exist
-                -- (crates can land after player RTB/ejects/crashes)
-                local can_check_objectives = (player_unit and player_unit:isExist()) or op.type == OperationTypes.AIRDROP
-
+                -- (crates can land after player RTB/ejects/crashes).
+                -- ESCORT success comes from the escorted flight, not the leader.
+                local can_check_objectives = (player_unit and player_unit:isExist())
+                    or op.type == OperationTypes.AIRDROP
+                    or op.type == OperationTypes.ESCORT
+                
                 if can_check_objectives and not skip_operation then
                     for _, obj in ipairs(op.objectives) do
                         if not obj.completed then
@@ -2588,12 +3241,12 @@ do
                     if all_objectives_complete then
                         -- Collect all active participants at completion time (only those alive and existing)
                         local participants_to_reward = {}
-
+                        
                         -- Add leader if alive
                         if player_unit and player_unit:isExist() and player_unit:isActive() then
                             table.insert(participants_to_reward, player_unit)
                         end
-
+                        
                         -- Add joint operation members if alive and existing
                         if op.is_joint_op and op.joint_op_members then
                             for _, member_unit_name in pairs(op.joint_op_members) do
@@ -2623,10 +3276,11 @@ do
                                 joint_op_bonus_multiplier = 1.0 + (Config.reward_system.joint_op_xp_bonus or 0.25)
                             end
 
+                            self:announceOperationResult(op, true, nil, 20)
+
                             -- Award XP to all participants
                             for _, participant_unit in ipairs(participants_to_reward) do
                                 local participant_unit_id = participant_unit:getID()
-                                trigger.action.outTextForUnit(participant_unit_id, "Operation " .. op.operation_name .. " completed !", 20)
                                 trigger.action.outSoundForUnit(participant_unit_id,"chatter2.ogg")
 
                                 local user = ExperienceManager:fetchUser(participant_unit)
@@ -2706,7 +3360,7 @@ do
     function OperationManager:tick()
         self:checkObjectives()
     end
-
+    
     -- Force regeneration of operations (call when zones change ownership)
     function OperationManager:forceRegenerateOperations()
         self.available_operations = {}

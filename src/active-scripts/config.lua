@@ -142,6 +142,9 @@ Config = {
         recon_duration = 120,
         -- (int) (meters)
         recon_distance_from_zone = 20000,
+        -- (int) (meters) undiscovered enemy zones farther than this from every friendly
+        -- zone are offered as deep recon recon instead of recon
+        deep_recon_min_depth = 60*1000,
         -- (int) (seconds)
         cap_duration = 8*60,
         -- (int) (meters)
@@ -220,6 +223,41 @@ Config = {
             base_xp = 1200,
             -- (int)
             xp_per_km = 2,
+        },
+
+        -- (table) ESCORT operations: protect a friendly flight until it lands
+        -- at a friendly base with every aircraft alive.
+        escort = {
+            -- (bool)
+            enabled = true,
+            -- (table<string>) flights that can be escorted. Matched against the
+            -- AI task type of queued AI flights and against the operation type of
+            -- active player operations (CAS/SEAD match both).
+            allowed_task_types = {
+                AITaskTypes.SEAD,
+                AITaskTypes.CAS,
+                AITaskTypes.RECON,
+
+                OperationTypes.REINFORCEMENT,
+                OperationTypes.STRATEGIC_AIRLIFT,
+                OperationTypes.CAS,
+                OperationTypes.CSAR,
+                OperationTypes.RECON,
+                OperationTypes.DEEP_RECON,
+                OperationTypes.RUNWAY_BOMBING,
+                OperationTypes.SEAD,
+                OperationTypes.DEAD,
+                OperationTypes.STRIKE,
+
+            },
+            -- (int) (seconds) interval of the bearing/range/altitude report
+            tracker_interval = 30,
+            -- (int) (seconds) an AI flight launching sooner than this is not offered
+            min_lead_time = 3*60,
+            -- (int) XP reward range, multiplied by 100
+            min_xp = 10,
+            -- (int)
+            max_xp = 14,
         },
 
         -- (int) (seconds) this is to set a cooldown for generating operations
@@ -849,6 +887,10 @@ Config = {
         BLUFOR_dispatcher_interval = 10*60+8,
         -- (int) (seconds), avoid multiples of 15 to reduce lag spikes
         REDFOR_dispatcher_interval = 8*60+8,
+        -- (int) (seconds) delay between an AI flight being planned and its
+        -- launch, giving players time to start up (e.g. for escort operations).
+        -- Avoid multiples of 15 to reduce lag spikes
+        flight_planning_lead_time = 10*60+3,
 
         -- (table) Scale a coalition dispatcher freq by how many real
         -- players are on the ENEMY coalition so a heavily-played side faces more AI.
@@ -881,54 +923,59 @@ Config = {
         -- Pretense's blocked-despawn timeout.
         ai_stuck_despawn_delay = 10*60,
 
-        -- (int)
-        max_jtac_per_airbase = 2,
-        -- (int)
-        max_cas_per_airbase = 1,
-        -- (int)
-        max_sead_per_airbase = 2,
-        -- (int)
-        max_strike_per_airbase = 2,
-        -- (int)
-        max_cap_per_airbase = 2,
-        -- (int)
-        max_awacs_per_airbase = 1,
-        -- (int)
-        max_tanker_per_airbase = 1,
-        -- (int)
-        max_recon_per_airbase = 1,
+        -- (table<enum,int>)
+        airbase_limits = {
+            -- (int)
+            [AITaskTypes.JTAC]     = 2,
+            -- (int)
+            [AITaskTypes.CAS]      = 1,
+            -- (int)
+            [AITaskTypes.SEAD]     = 2,
+            -- (int)
+            [AITaskTypes.STRIKE]   = 2,
+            -- (int)
+            [AITaskTypes.CAP]      = 2,
+            -- (int)
+            [AITaskTypes.AWACS]    = 1,
+            -- (int)
+            [AITaskTypes.TANKER]   = 1,
+            -- (int)
+            [AITaskTypes.RECON]    = 1,
+        },
 
-        -- (int) per coalition, only for AI auto tasking
-        max_jtac_theatre = 4,
-        -- (int) per coalition, only for AI auto tasking
-        max_cas_theatre = 4,
-        -- (int) per coalition , only for AI auto tasking
-        max_sead_theatre = 4,
-        -- (int) per coalition, only for AI auto tasking
-        max_strike_theatre = 4,
+                -- (table<enum,int>)
+        theatre_limits = {
+            -- (int)
+            [AITaskTypes.JTAC]     = 4,
+            -- (int)
+            [AITaskTypes.CAS]      = 4,
+            -- (int)
+            [AITaskTypes.SEAD]     = 4,
+            -- (int)
+            [AITaskTypes.STRIKE]   = 4,
+            -- (int)
+            [AITaskTypes.CAP]      = 6,
+            -- (int)
+            [AITaskTypes.AWACS]    = 2,
+            -- (int)
+            [AITaskTypes.TANKER]   = 2,
+            -- (int)
+            [AITaskTypes.RECON]    = 4,
+            -- (int)
+            [AITaskTypes.ATTACK_CONVOY]    = 3,
+            -- (int)
+            [AITaskTypes.CAPTURE_CONVOY]    = 3,
+            -- (int)
+            [AITaskTypes.RESUPPLY_CARGO]    = 2,
+        },
+
         -- (bool) AI dispatches STRIKE missions on its own. May cause issues as most structures are neutral.
         enable_auto_strike = false,
-        -- (int) per coalition, only for AI auto tasking
-        max_cap_theatre = 6,
-        -- (int) per coalition, only for AI auto tasking
-        max_recon_theatre = 4,
-        -- (int) per coalition, only for AI auto tasking
-        max_awacs_per_theatre = 2,
-        -- (int) per coalition
-        max_tanker_per_theatre = 2,
-        -- (int) per coalition, only for AI auto tasking
-        max_attack_convoy_per_theatre = 3,
-        -- (int) per coalition, WW2-only ground capture convoys (replaces capture helos)
-        max_capture_convoy_per_theatre = 3,
-        -- (int) per coalition, max resupply aircraft
-        max_resupply_per_theatre = 2,
 
         -- (int)
         max_capture_helicopters_per_logistics_zone = 4,
         -- (int)
         max_attack_convoys_per_strongpoint_zone = 2,
-        -- (int)
-        max_awacs_theatre = 2,
 
         -- (int) (meters)
         range_for_recon_to_discover_zone = 15*1000,

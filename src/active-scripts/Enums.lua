@@ -361,6 +361,36 @@ SAM_TYPES = {
     LONG_RANGE = "LONGRANGE"
 }
 
+---@enum StatTypes
+StatTypes = {
+    DEATHS = "Deaths",
+    EJECTIONS = "Ejections",
+    AIR_LEAVES = "Air slot exits",
+    AIR_KILLS = "Air kills",
+    AD_KILLS = "Air defense kills",
+    GROUND_KILLS = "Ground kills",
+    SHIP_KILLS = "Ships sunk",
+    TAKEOFFS = "Takeoffs",
+    LANDINGS = "Landings",
+    XP_GAINED = "XP gained",
+    PLAYTIME = "Playtime",
+}
+
+-- Display order of the stats list
+StatTypesOrder = {
+    StatTypes.DEATHS,
+    StatTypes.EJECTIONS,
+    StatTypes.AIR_LEAVES,
+    StatTypes.AIR_KILLS,
+    StatTypes.AD_KILLS,
+    StatTypes.GROUND_KILLS,
+    StatTypes.SHIP_KILLS,
+    StatTypes.TAKEOFFS,
+    StatTypes.LANDINGS,
+    StatTypes.XP_GAINED,
+    StatTypes.PLAYTIME,
+}
+
 ---@enum ZoneTypes
 ZoneTypes = {
     AIRBASE = "AIRBASE",
@@ -417,7 +447,8 @@ OperationTypes = {
     INTERCEPT = "Intercept",
     CSAR = "CSAR",
     DEEP_RECON = "Deep Recon",
-    DEEP_STRIKE = "Deep strike"
+    DEEP_STRIKE = "Deep strike",
+    ESCORT = "Escort"
 }
 
 ---@enum UserAircraftCategories

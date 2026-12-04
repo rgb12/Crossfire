@@ -115,7 +115,16 @@ function ev:onEvent(event)
                     -- Initiate the command menus for the player
                     ExperienceManager:addUser(unit)
                     local group_id = group:getID()
-                    local xprank_root = missionCommands.addCommandForGroup(group_id, "XP/Rank", nil, function()
+                    local xprank_root = missionCommands.addSubMenuForGroup(group_id, "XP, Stats, Rank")
+                    missionCommands.addCommandForGroup(group_id, "Stats", xprank_root, function()
+                        local user = ExperienceManager:fetchUser(unit)
+                        if user then
+                            local unit_id = unit:getID()
+                            trigger.action.outTextForUnit(unit_id, ExperienceManager:formatStats(user), 20)
+                            trigger.action.outSoundForUnit(unit_id, "radio_beep4.ogg")
+                        end
+                    end)
+                    missionCommands.addCommandForGroup(group_id, "Rank & XP", xprank_root, function()
                         local user = ExperienceManager:fetchUser(unit)
 
                         if user then
@@ -180,6 +189,19 @@ function ev:onEvent(event)
                 CommandHandler.clearF10(group)
             end
 
+            -- Persist warehouse state 2s after slot release so native DCS dynamic-slot
+            -- refunds (airframe/equipment returned on Release Slot) are captured in mission.json.
+            -- Checking (#blue_players + #red_players) == 0 means it only forces an immediate disk save when the server empties out
+            -- (matching ExperienceManager:debrief's last-player save design), while busy servers continue using the periodic autoSave() timer.
+            if PersistenceManager and PersistenceManager.enabled then
+                timer.scheduleFunction(function()
+                    local blue_players = coalition.getPlayers(coalition.side.BLUE) or {}
+                    local red_players  = coalition.getPlayers(coalition.side.RED) or {}
+                    if (#blue_players + #red_players) == 0 then
+                        PersistenceManager:saveMissionToFile()
+                    end
+                end, {}, timer.getTime() + 2)
+            end
         end
     end
 
@@ -531,7 +553,11 @@ function moabDetonate(gz, player_name, side)
         if t > last_hit then last_hit = t end
 
         if enemy_side and kind ~= "scenery" and kind ~= "static" and obj:getCoalition() == enemy_side then
-            table.insert(enemies, { obj = obj, xp = xp })
+            local stat = StatTypes.GROUND_KILLS
+            if kind == "air" or kind == "parked_aircraft" then stat = StatTypes.AIR_KILLS
+            elseif kind == "ship" then stat = StatTypes.SHIP_KILLS
+            elseif obj:hasAttribute("SAM SR") or obj:hasAttribute("SAM TR") or obj:hasAttribute("IR Guided SAM") then stat = StatTypes.AD_KILLS end
+            table.insert(enemies, { obj = obj, xp = xp, stat = stat })
         end
 
         timer.scheduleFunction(function()
@@ -579,16 +605,17 @@ function moabDetonate(gz, player_name, side)
         end
 
         if not player_name then return end
+        local user = Config.reward_system.enable and ExperienceManager.user_data[player_name] or nil
         local kills, xp_total = 0, 0
         for _, e in ipairs(enemies) do
             if not moabIsAlive(e.obj) then
                 kills = kills + 1
                 xp_total = xp_total + (e.xp or 0)
+                ExperienceManager:addStat(user, e.stat, 1)
             end
         end
         MissionLogger:info(string.format("MOAB result for %s: %d enemy kills, %d XP", player_name, kills, xp_total))
 
-        local user = Config.reward_system.enable and ExperienceManager.user_data[player_name] or nil
         if user then
             user.unclaimed_xp = (user.unclaimed_xp or 0) + xp_total
             if user.id then
