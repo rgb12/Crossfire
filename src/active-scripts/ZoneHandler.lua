@@ -585,9 +585,10 @@ do
                 end
             end
 
-            -- Destroy roadbase tacans:
-            self.tacan_channel = nil
-            self.tacan_callsign = nil
+            if self.zone_type == ZoneTypes.ROADBASE then
+                self.tacan_channel = nil
+                self.tacan_callsign = nil
+            end
 
             local depot_survived_neutral = previous_side == coalition.side.NEUTRAL and self.ammo_depot_intact
             if not depot_survived_neutral then
@@ -600,13 +601,6 @@ do
             timer.scheduleFunction(function ()
                 if self.linked_farp then
                     WarehouseManager:clearWarehouse(self.linked_farp)
-                    if self.zone_type == ZoneTypes.FARP then
-                        local old_pad = StaticObject.getByName(self.linked_farp)
-                        if old_pad and old_pad:isExist() then
-                            old_pad:destroy()
-                        end
-                        self.linked_farp = nil
-                    end
                 end
                 UnitHandler.initFARP(self,false)
             end,{},timer.getTime()+5)
@@ -630,9 +624,10 @@ do
             if self.linked_farp then
                 WarehouseManager:clearWarehouse(self.linked_farp)
             end
-            -- Destroy roadbase tacans:
-            self.tacan_channel = nil
-            self.tacan_callsign = nil
+            if self.zone_type == ZoneTypes.ROADBASE then
+                self.tacan_channel = nil
+                self.tacan_callsign = nil
+            end
 
         elseif self.zone_type == ZoneTypes.SAMSITE and self.side ~= coalition.side.NEUTRAL then
             if previous_side == coalition.side.RED then
