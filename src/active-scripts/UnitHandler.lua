@@ -577,7 +577,7 @@ do
         if zone.zone_type == ZoneTypes.ROADBASE then
             offset_mult = Config.roadbase.statics_offset_multiplier
             if not zone.linked_farp then
-                local pad_name = zone.name:gsub("%-", " "):lower():gsub("(%a)([%w']*)", function(a, b) return a:upper() .. b end)
+                local pad_name = zone.name:gsub("%-", " "):upper()
                 if Airbase.getByName(pad_name .. "-1") then
                     zone.linked_farp = pad_name .. "-1"
                 elseif Airbase.getByName(pad_name) then
@@ -594,7 +594,7 @@ do
             }
 
             -- Skip re-spawning the pad if this zone already has one linked (e.g. on restock).
-            if not (zone.linked_farp and static_data.type == "FARP") then
+            if not ((zone.linked_farp or zone.zone_type == ZoneTypes.ROADBASE) and static_data.type == "FARP") then
 
                 if static_data.type ~= "FARP" then
                     local new_static = mist.dynAddStatic({
