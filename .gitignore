@@ -5,6 +5,6 @@ __pycache__/
 tools/crossfire_script.lua
 tools/Release Scripts/
 tools/debug_script.lua
-.claude/settings.local.json
+.claude/
 src/release-scripts/*.lua
 dcs-lua-definitions-master/

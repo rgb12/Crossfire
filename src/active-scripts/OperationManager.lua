@@ -929,7 +929,7 @@ do
                         table.insert(self.available_operations, op)
                     end
 
-                    if zone.zone_type == ZoneTypes.FARP then
+                    if zone.zone_type == ZoneTypes.FARP or zone.zone_type == ZoneTypes.ROADBASE then
                         if zone.linked_statics and #zone.linked_statics > 0 then
                             local strike_op = self:createStrikeOperation(zone, "FARP")
                             table.insert(self.available_operations, strike_op)
@@ -1076,7 +1076,7 @@ do
     ---@return boolean
     function OperationManager:isStrategicAirliftTargetZone(zone)
         if not zone then return false end
-        return zone.zone_type == ZoneTypes.AIRBASE or zone.zone_type == ZoneTypes.FARP
+        return zone.zone_type == ZoneTypes.AIRBASE or zone.zone_type == ZoneTypes.FARP or zone.zone_type == ZoneTypes.ROADBASE
     end
 
     ---@param load_zone ZoneHandler

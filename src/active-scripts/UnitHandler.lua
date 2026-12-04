@@ -229,7 +229,7 @@ do
         local country_name = 82 -- UN Peace Keepers
 
         if zone.zone_type == ZoneTypes.LOGISTICS or zone.zone_type == ZoneTypes.AIRBASE
-        or zone.zone_type == ZoneTypes.FARP then
+        or zone.zone_type == ZoneTypes.FARP or zone.zone_type == ZoneTypes.ROADBASE then
             if zone.ammo_depot_intact == false then return false end
 
             local depot_point = UnitHandler.findClearPoint(zone,30,200,40)
@@ -393,19 +393,173 @@ do
         return false
     end
 
+    ---@param zone RoadbaseZone
+    ---@param country_name_id number
+    function UnitHandler.initRoadbaseExtras(zone, country_name_id)
+        local base_x = zone.zone.point.x
+        local base_y = zone.zone.point.z
+
+        -- Spawn portable TACANs for Roadbases, as IRL NATO/Swedish roadbases (BAS 60/BAS 90 and Harrier forward operating strips)
+        -- did deploy portable ground TACAN transponders (like the AN/TRN-26 / AN/TRN-41)
+
+        if not zone.tacan_channel then
+            local tacan_ch = Config.roadbase.tacan.base_channel + ((zone.zone.id - 1) % Config.roadbase.tacan.channel_count)
+            local tacan_callsign = string.upper((zone.name:gsub("^[Rr][Oo][Aa][Dd][Bb][Aa][Ss][Ee][%-%s]*", "")):sub(
+            1, 3))
+            if #tacan_callsign < 3 then tacan_callsign = Config.roadbase.tacan.fallback_callsign end
+
+            local tcn_group = mist.dynAdd({
+                country = country_name_id,
+                category = Group.Category.GROUND,
+                name = "TACAN_" .. zone.name .. "_" .. mist.getNextGroupId(),
+                units = {
+                    {
+                        type = "TACAN_beacon",
+                        name = "TACAN_" .. zone.name .. "_u1_" .. mist.getNextUnitId(),
+                        x = base_x + Config.roadbase.tacan.offset_x,
+                        y = base_y + Config.roadbase.tacan.offset_y,
+                        heading = 0,
+                        skill = "Excellent",
+                    }
+                }
+            })
+
+            if tcn_group and tcn_group.name then
+                zone.tacan_channel = tacan_ch
+                zone.tacan_callsign = tacan_callsign
+                table.insert(zone.linked_groups, tcn_group.name)
+
+                timer.scheduleFunction(function()
+                    local grp = Group.getByName(tcn_group.name)
+                    if grp and grp:isExist() then
+                        grp:getController():setCommand({
+                            id = "ActivateBeacon",
+                            params = {
+                                type = 4,   -- TACAN
+                                system = 5, -- Portable ground TACAN
+                                unitId = grp:getUnit(1):getID(),
+                                name = "TACAN_" .. zone.name,
+                                callsign = tacan_callsign,
+                                channel = tacan_ch,
+                                modeChannel = "X",
+                                AA = false,
+                                bearing = true,
+                            }
+                        })
+                    end
+                end, {}, timer.getTime() + 2)
+            end
+        end
+
+        -- Spawn 4 roadblock security vehicles at the runway corners (blocks highway & marks thresholds with headlights)
+        -- that is 100% authentic to how Sweden's BAS 60/90 and Soviet highway strips operated in real life.
+        -- Military police / airfield security vehicles actually parked across the highway shoulders at both ends of
+        -- the active runway strip to block civilian traffic AND mark the threshold boundaries with their headlights.
+        if zone.runway_quad and #zone.runway_quad == 4 then
+            local quad = zone.runway_quad
+            local q1, q2, q3, q4 = quad[1], quad[2], quad[3], quad[4]
+            local rwy_rad = math.rad(zone.runway_heading or 0)
+
+            -- Same basis vectors as ZoneHandler:new (fx/fz = forward along runway, rx/rz = right across runway)
+            local fx, fz = math.cos(rwy_rad), math.sin(rwy_rad)
+            local rx, rz = -fz, fx
+
+            -- Aim inward toward a point aim_distance down the runway centerline from each threshold
+            local start_aim_x = (q1.x + q2.x) * 0.5 + fx * Config.roadbase.roadblocks.aim_distance
+            local start_aim_z = (q1.z + q2.z) * 0.5 + fz * Config.roadbase.roadblocks.aim_distance
+            local end_aim_x   = (q3.x + q4.x) * 0.5 - fx * Config.roadbase.roadblocks.aim_distance
+            local end_aim_z   = (q3.z + q4.z) * 0.5 - fz * Config.roadbase.roadblocks.aim_distance
+
+            -- Push edge_inset inward from the quad edges (default 6 m on a 30 m strip = right on the pavement edge)
+            local function makeCorner(qx, qz, out_x, out_z, aim_x, aim_z)
+                local px = qx - out_x * Config.roadbase.roadblocks.edge_inset
+                local pz = qz - out_z * Config.roadbase.roadblocks.edge_inset
+                ---@diagnostic disable-next-line: deprecated
+                local hdg = math.atan2(aim_z - pz, aim_x - px) % (2 * math.pi)
+                return { x = px, z = pz, hdg = hdg }
+            end
+
+            local corners = {
+                makeCorner(q1.x, q1.z, -rx, -rz, start_aim_x, start_aim_z), -- Start-left
+                makeCorner(q2.x, q2.z,  rx,  rz, start_aim_x, start_aim_z), -- Start-right
+                makeCorner(q3.x, q3.z,  rx,  rz, end_aim_x,   end_aim_z),   -- End-right
+                makeCorner(q4.x, q4.z, -rx, -rz, end_aim_x,   end_aim_z),   -- End-left
+            }
+
+            for idx, c in ipairs(corners) do
+                local grp_name = "ROADBLOCK_" .. zone.name .. "_" .. idx .. "_" .. mist.getNextGroupId()
+                local rb_grp = mist.dynAdd({
+                    country = country_name_id,
+                    category = Group.Category.GROUND,
+                    name = grp_name,
+                    route = {
+                        points = {
+                            { x = c.x, y = c.z, speed = 0.5, action = "Off Road", type = "Turning Point" },
+                            { x = c.x + math.cos(c.hdg) * 0.4, y = c.z + math.sin(c.hdg) * 0.4, speed = 0.5, action = "Off Road", type = "Turning Point" },
+                        }
+                    },
+                    units = {
+                        {
+                            type = Config.roadbase.roadblocks.vehicle_type,
+                            name = grp_name .. "_u1_" .. mist.getNextUnitId(),
+                            x = c.x,
+                            y = c.z,
+                            heading = c.hdg,
+                            skill = "Excellent",
+                        }
+                    },
+                })
+
+                if rb_grp and rb_grp.name then
+                    table.insert(zone.linked_groups, rb_grp.name)
+                    timer.scheduleFunction(function()
+                        local grp = Group.getByName(rb_grp.name)
+                        if grp and grp:isExist() then
+                            grp:getController():setOption(AI.Option.Ground.id.ALARM_STATE,
+                                AI.Option.Ground.val.ALARM_STATE.GREEN)
+                        end
+                    end, {}, timer.getTime() + 1)
+                end
+            end
+        end
+
+        -- Spawn a windsock on the shoulder at the trigger zone center
+        local windsock_name = "Windsock_" .. zone.name .. "_" .. mist.getNextUnitId()
+        mist.dynAddStatic({
+            name = windsock_name,
+            type = Config.roadbase.windsock.type,
+            country = country_name_id,
+            shape_name = Config.roadbase.windsock.shape_name,
+            category = Config.roadbase.windsock.category,
+            x = base_x,
+            y = base_y,
+            heading = 0,
+            dead = false,
+        })
+        table.insert(zone.linked_statics, windsock_name)
+    end
+
     ---@param zone ZoneHandler
     ---@param restock boolean
     function UnitHandler.initFARP(zone,restock)
-        if zone.zone_type ~= ZoneTypes.FARP then return end
+        if zone.zone_type ~= ZoneTypes.FARP and zone.zone_type ~= ZoneTypes.ROADBASE then return end
         if zone.side == coalition.side.NEUTRAL then return end
 
         local country_name_id
         if zone.side == coalition.side.BLUE then
             country_name_id = country.id.CJTF_BLUE
-            stats.blue_farp_zones = stats.blue_farp_zones +1
+            if zone.zone_type == ZoneTypes.ROADBASE then
+                stats.blue_roadbases = stats.blue_roadbases +1
+            else
+                stats.blue_farp_zones = stats.blue_farp_zones +1
+            end
         else
             country_name_id = country.id.CJTF_RED
-            stats.red_farp_zones = stats.red_farp_zones +1
+            if zone.zone_type == ZoneTypes.ROADBASE then
+                stats.red_roadbases = stats.red_roadbases +1
+            else
+                stats.red_farp_zones = stats.red_farp_zones +1
+            end
         end
 
         -- Base coordinates for the zone center (where the FARP pad goes)
@@ -419,15 +573,28 @@ do
         -- Statics to spawn, laid out on the pad itself
         local farp_statics_to_spawn = Config.farp_assets.statics
 
+        local offset_mult = 1
+        if zone.zone_type == ZoneTypes.ROADBASE then
+            offset_mult = Config.roadbase.statics_offset_multiplier
+            if not zone.linked_farp then
+                local pad_name = zone.name:gsub("%-", " "):upper()
+                if Airbase.getByName(pad_name .. "-1") then
+                    zone.linked_farp = pad_name .. "-1"
+                elseif Airbase.getByName(pad_name) then
+                    zone.linked_farp = pad_name
+                end
+            end
+        end
+
         -- Spawn the Statics
         for _, static_data in ipairs(farp_statics_to_spawn) do
             local static_point = {
-                x = base_x + static_data.offset_x,
-                y = base_y + static_data.offset_y
+                x = base_x + static_data.offset_x * offset_mult,
+                y = base_y + static_data.offset_y * offset_mult
             }
 
             -- Skip re-spawning the pad if this zone already has one linked (e.g. on restock).
-            if not (zone.linked_farp and static_data.type == "FARP") then
+            if not ((zone.linked_farp or zone.zone_type == ZoneTypes.ROADBASE) and static_data.type == "FARP") then
 
                 if static_data.type ~= "FARP" then
                     local new_static = mist.dynAddStatic({
@@ -471,9 +638,18 @@ do
         if zone.linked_farp then
             if restock then
                 WarehouseManager:clearWarehouse(zone.linked_farp)
-                WarehouseManager:attributeAirbaseStock(zone.linked_farp, zone.side, {StockTypes.FARP})
+                if zone.zone_type == ZoneTypes.ROADBASE then
+                    WarehouseManager:attributeAirbaseStock(zone.linked_farp, zone.side, {StockTypes.ROADBASE})
+                else
+                    WarehouseManager:attributeAirbaseStock(zone.linked_farp, zone.side, {StockTypes.FARP})
+                end
             end
             WarehouseManager:addLiquids(zone.linked_farp)
+        end
+
+        if zone.zone_type == ZoneTypes.ROADBASE then
+            ---@cast zone RoadbaseZone
+            UnitHandler.initRoadbaseExtras(zone, country_name_id)
         end
 
         local group_spawn_point = {
