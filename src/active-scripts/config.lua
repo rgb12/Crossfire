@@ -162,6 +162,9 @@ Config = {
         attributes_for_SEAD_targeting = { 'SAM SR', 'SAM TR', 'IR Guided SAM', 'EWR' },
         -- (int) (seconds) runtime-only runway disable duration
         runway_destroyed_duration = 60*60,
+        -- (int) (meters) bombs released within this distance of a working runway are
+        -- followed to their impact point, so guided and lofted bombs can close a runway
+        runway_bomb_tracking_range = 50*1000,
 
         -- (int) (meters)
         reinforcement_max_range = 50*1000,

@@ -469,6 +469,153 @@ do
         trigger.action.outSoundForUnit(unit_id, "radio_txrx.ogg")
     end
 
+    -- Runway bombing --------------------------------------------------------------
+    -- A bomb puts a runway out of action when it is released over it (low-level pass)
+    -- or when it lands on it (guided or lofted bombs released from a distance, #202).
+    -- Bombs released near a working runway are followed until they reach the ground.
+
+    -- Both coalitions' managers receive the same event: handle each bomb once.
+    local handled_bombs = setmetatable({}, { __mode = "k" })
+
+    ---@param point table vec3
+    ---@return ZoneHandler|nil zone whose runway (plus a 150 m margin) contains the point
+    local function findRunwayZoneAtPoint(point)
+        for _, zone in ipairs(zones) do
+            if zone.zone_type == ZoneTypes.AIRBASE and zone.airbase_name and not zone:isRunwayDisabled() then
+                local airbase = Airbase.getByName(zone.airbase_name)
+                local runways = airbase and airbase.getRunways and airbase:getRunways()
+                for _, runway in pairs(runways or {}) do
+                    if runway.position and runway.course and runway.length and runway.width then
+                        local dx = point.x - runway.position.x
+                        local dz = point.z - runway.position.z
+                        local course = runway.course
+                        if course > (2 * math.pi) then
+                            course = math.rad(course)
+                        end
+                        local cos_course = math.cos(course)
+                        local sin_course = math.sin(course)
+
+                        local local_x = dx * sin_course + dz * cos_course
+                        local local_z = dx * cos_course - dz * sin_course
+
+                        if math.abs(local_x) <= ((runway.width / 2) + 150)
+                        and math.abs(local_z) <= ((runway.length / 2) + 150) then
+                            return zone
+                        end
+                    end
+                end
+            end
+        end
+        return nil
+    end
+
+    ---@param point table vec3
+    ---@param range number meters
+    ---@return boolean
+    local function isWorkingRunwayWithin(point, range)
+        for _, zone in ipairs(zones) do
+            if zone.zone_type == ZoneTypes.AIRBASE and zone.airbase_name and not zone:isRunwayDisabled()
+            and mist.utils.get2DDist(point, zone.zone.point) <= range then
+                return true
+            end
+        end
+        return false
+    end
+
+    ---@param zone ZoneHandler
+    ---@param attacker_side coalition.side|nil
+    local function disableRunway(zone, attacker_side)
+        zone:markRunwayDisabled(Config.operations.runway_destroyed_duration or 3600)
+        zone:drawF10()
+
+        trigger.action.outTextForCoalition(zone.side, "Sector ALERT: RUNWAY at " .. zone.name .. " is inoperative !", 15)
+        trigger.action.outSoundForCoalition(zone.side, "alert1.ogg")
+
+        if attacker_side and attacker_side ~= zone.side then
+            trigger.action.outTextForCoalition(attacker_side, "SITREP: RUNWAY strike successful at " .. zone.name, 12)
+            trigger.action.outSoundForCoalition(attacker_side, "chatter2.ogg")
+        end
+
+        MissionLogger:info("Runway disabled at " .. zone.name)
+    end
+
+    --- Follow a bomb until it is gone, then test where it came down. Samples get
+    --- closer together as the bomb nears the ground, and the last sample is
+    --- projected to the ground along its velocity.
+    ---@param weapon Weapon
+    ---@param attacker_side coalition.side|nil
+    local function followBombToImpact(weapon, attacker_side)
+        local give_up_at = timer.getTime() + 600
+        local last_point, last_vel
+
+        timer.scheduleFunction(function(_, now)
+            if weapon:isExist() then
+                if now > give_up_at then return end
+                last_point = weapon:getPoint()
+                last_vel = weapon:getVelocity()
+                local height = last_point.y - land.getHeight({ x = last_point.x, y = last_point.z })
+                local descent = -(last_vel.y or 0)
+                local next_in = 1
+                if descent > 1 then
+                    next_in = math.max(0.1, math.min(1, height / descent / 2))
+                end
+                return now + next_in
+            end
+
+            if not last_point then return end
+            local impact = last_point
+            local descent = -(last_vel.y or 0)
+            if descent > 1 then
+                local ground = land.getHeight({ x = last_point.x, y = last_point.z })
+                local t = math.min(math.max((last_point.y - ground) / descent, 0), 1)
+                impact = { x = last_point.x + last_vel.x * t, y = ground, z = last_point.z + last_vel.z * t }
+            end
+
+            local zone = findRunwayZoneAtPoint(impact)
+            if zone then
+                disableRunway(zone, attacker_side)
+            end
+        end, nil, timer.getTime() + 0.1)
+    end
+
+    --- S_EVENT_SHOT handling for runway bombing.
+    ---@param event table
+    function OperationManager.handleBombRelease(event)
+        local weapon = event.weapon
+        if not (weapon and weapon.getDesc) then return end
+        if handled_bombs[weapon] then return end
+        handled_bombs[weapon] = true
+
+        local weapon_desc = weapon:getDesc()
+        if not weapon_desc or weapon_desc.category ~= Weapon.Category.BOMB then return end
+
+        local release_point = weapon:getPoint()
+        if not release_point then return end
+
+        -- Prevents ground units triggering runway destruction
+        if event.initiator and event.initiator.inAir then
+            if not event.initiator:inAir() then return end
+        end
+
+        local attacker_side = nil
+        if event.initiator and event.initiator.getCoalition then
+            attacker_side = event.initiator:getCoalition()
+        end
+
+        -- Released over the runway: counts at once, as before
+        local zone = findRunwayZoneAtPoint(release_point)
+        if zone then
+            disableRunway(zone, attacker_side)
+            return
+        end
+
+        -- Released from a distance: count it where it lands
+        local range = Config.operations.runway_bomb_tracking_range or 50 * 1000
+        if isWorkingRunwayWithin(release_point, range) then
+            followBombToImpact(weapon, attacker_side)
+        end
+    end
+
     --- @param event table
     function OperationManager:onEvent(event)
         self:onEscortEvent(event)
@@ -594,70 +741,7 @@ do
                 end
             end
         elseif event.id == world.event.S_EVENT_SHOT and event.weapon then
-            if not event.weapon.getDesc then return end
-            local weapon_desc = event.weapon:getDesc()
-            if not weapon_desc or not weapon_desc.category then return end
-
-            local is_bomb_or_rocket = weapon_desc.category == Weapon.Category.BOMB
-                                       --or weapon_desc.category == Weapon.Category.ROCKET)
-            if not is_bomb_or_rocket then return end
-
-            local release_point = event.weapon:getPoint()
-            if not release_point then return end
-
-            -- Prevents ground units triggering runway destruction
-            if event.initiator and event.initiator.inAir then
-                if not event.initiator:inAir() then return end
-            end
-
-            local lock_duration = Config.operations.runway_destroyed_duration or 3600
-            for _, zone in ipairs(zones) do
-                if zone.zone_type == ZoneTypes.AIRBASE and zone.airbase_name and not zone:isRunwayDisabled() then
-                    local airbase = Airbase.getByName(zone.airbase_name)
-                    if airbase and airbase.getRunways then
-                        local runways = airbase:getRunways()
-                        if runways then
-                            for _, runway in pairs(runways) do
-                                if runway.position and runway.course and runway.length and runway.width then
-                                    local dx = release_point.x - runway.position.x
-                                    local dz = release_point.z - runway.position.z
-                                    local course = runway.course
-                                    if course > (2 * math.pi) then
-                                        course = math.rad(course)
-                                    end
-                                    local cos_course = math.cos(course)
-                                    local sin_course = math.sin(course)
-
-                                    local local_x = dx * sin_course + dz * cos_course
-                                    local local_z = dx * cos_course - dz * sin_course
-
-                                    if math.abs(local_x) <= ((runway.width / 2) + 150)
-                                    and math.abs(local_z) <= ((runway.length / 2) + 150) then
-                                        MissionLogger:info("Inside")
-                                        zone:markRunwayDisabled(lock_duration)
-                                        zone:drawF10()
-
-                                        trigger.action.outTextForCoalition(zone.side, "Sector ALERT: RUNWAY at " .. zone.name .. " is inoperative !", 15)
-                                        trigger.action.outSoundForCoalition(zone.side, "alert1.ogg")
-
-                                        local attacker_side = nil
-                                        if event.initiator and event.initiator.getCoalition then
-                                            attacker_side = event.initiator:getCoalition()
-                                        end
-                                        if attacker_side and attacker_side ~= zone.side then
-                                            trigger.action.outTextForCoalition(attacker_side, "SITREP: RUNWAY strike successful at " .. zone.name, 12)
-                                            trigger.action.outSoundForCoalition(attacker_side, "chatter2.ogg")
-                                        end
-
-                                        MissionLogger:info("Runway disabled at " .. zone.name)
-                                        return
-                                    end
-                                end
-                            end
-                        end
-                    end
-                end
-            end
+            OperationManager.handleBombRelease(event)
         elseif event.id == world.event.S_EVENT_PLAYER_LEAVE_UNIT then
             if event.initiator and event.initiator.getName then
                 local unit_name = event.initiator:getName()
@@ -1838,7 +1922,7 @@ do
             joint_op_join_code = nil,
             objectives = {
                 {
-                    description = "Execute a low-level high-speed attack to drop bombs directly above the runway at " .. target_zone.name .. " to render it inoperable",
+                    description = "Put bombs on the runway at " .. target_zone.name .. " to render it inoperable: release over the runway in a low-level high-speed pass, or hit it with guided bombs",
                     completed = false,
                     check = function()
                         local zone = ZoneHandler.getFromName(target_zone.name)
