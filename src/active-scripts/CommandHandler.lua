@@ -335,9 +335,63 @@ do
         [coalition.side.BLUE] = false
     }
 
+    -- F10 root menus that keep their place across refreshes (#72) -------------------
+    -- DCS adds every new menu item at the bottom of the F10 list, so deleting and
+    -- re-adding "Logistics" / "Request Tasking" on each refresh reshuffled the list
+    -- and broke F10 key macros. Their root is now created once per group, and a
+    -- refresh only replaces what is inside it.
+    -- persistent_roots[gr_id][menu_type] = { path = root path, children = { child paths } }
+    CommandHandler.persistent_roots = {}
+
+    --- Root menu of `menu_type` for a group, created on first use, otherwise emptied
+    --- in place so it can be filled again.
+    ---@param gr_id number
+    ---@param menu_type string
+    ---@param title string
+    ---@return table path
+    function CommandHandler.resetPersistentRoot(gr_id, menu_type, title)
+        local roots = CommandHandler.persistent_roots[gr_id]
+        if not roots then
+            roots = {}
+            CommandHandler.persistent_roots[gr_id] = roots
+        end
+
+        local root = roots[menu_type]
+        if root then
+            for i = #root.children, 1, -1 do
+                missionCommands.removeItemForGroup(gr_id, root.children[i])
+            end
+            root.children = {}
+            return root.path
+        end
+
+        local path = missionCommands.addSubMenuForGroup(gr_id, title, nil)
+        CommandHandler.addToMenuTracking(gr_id, path, menu_type)
+        roots[menu_type] = { path = path, children = {} }
+        return path
+    end
+
+    --- Remember a direct child of a persistent root so the next refresh removes it.
+    ---@param gr_id number
+    ---@param menu_type string
+    ---@param child_path table|nil
+    ---@return table|nil child_path
+    function CommandHandler.trackRootChild(gr_id, menu_type, child_path)
+        local roots = CommandHandler.persistent_roots[gr_id]
+        local root = roots and roots[menu_type]
+        if root and child_path then
+            table.insert(root.children, child_path)
+        end
+        return child_path
+    end
+
     function CommandHandler.clearMenu(gr, type)
         if not gr then return end
         local gr_id = gr:getID()
+
+        if CommandHandler.persistent_roots[gr_id] then
+            CommandHandler.persistent_roots[gr_id][type] = nil
+        end
 
         if type == "tasking_main" or type == "tasking_temp_zone" then
             CommandHandler.destroySelectMenu(gr_id)
@@ -365,6 +419,7 @@ do
 
         CommandHandler.destroySelectMenu(gr_id)
         JTAC.forgetGroupMenus(gr_id)
+        CommandHandler.persistent_roots[gr_id] = nil
 
         if CommandHandler.group_menus[gr_id] then
             -- Remove existing menus.
@@ -657,29 +712,29 @@ do
         local gr_id = gr:getID()
         local group_name = gr:getName()
 
-        -- Clear existing resources menu before rebuilding
-        CommandHandler.clearMenu(gr, "logistics_main")
-
         local unit = gr:getUnit(1)
         if not unit or not unit:isExist() or not unit.getCoalition then
+            CommandHandler.clearMenu(gr, "logistics_main")
             return
         end
 
-          -- Create the root menu for this update
-        local logistics_main_submenu = missionCommands.addSubMenuForGroup(gr_id,"Logistics",nil)
-        CommandHandler.addToMenuTracking(gr_id, logistics_main_submenu, "logistics_main")
+        -- Keep the root where it is in the F10 list and rebuild its contents (#72)
+        local logistics_main_submenu = CommandHandler.resetPersistentRoot(gr_id, "logistics_main", "Logistics")
+        local function addLogisticsChild(path)
+            return CommandHandler.trackRootChild(gr_id, "logistics_main", path)
+        end
         do
             local side = unit:getCoalition()
 
-            missionCommands.addCommandForGroup(gr_id, "List Supplies", logistics_main_submenu, function ()
+            addLogisticsChild(missionCommands.addCommandForGroup(gr_id, "List Supplies", logistics_main_submenu, function ()
                 ctld.listSupplies(unit)
-            end)
+            end))
 
             if Config.airplane_capture and utils.tableContains(Config.airplane_capture.aircraft_types, unit:getTypeName()) then
                 local unit_name = unit:getName()
-                missionCommands.addCommandForGroup(gr_id, "Capture Area", logistics_main_submenu, function ()
+                addLogisticsChild(missionCommands.addCommandForGroup(gr_id, "Capture Area", logistics_main_submenu, function ()
                     CommandHandler.requestAirplaneCapture(Unit.getByName(unit_name))
-                end)
+                end))
             end
 
             -----------------------------------------------------------------------
@@ -760,7 +815,7 @@ do
                 return airbase_list
             end
 
-            local resupply_menu = missionCommands.addSubMenuForGroup(gr_id, "Request Resupply", logistics_main_submenu)
+            local resupply_menu = addLogisticsChild(missionCommands.addSubMenuForGroup(gr_id, "Request Resupply", logistics_main_submenu))
 
             local resupply_stock_list = {}
 
@@ -1008,10 +1063,10 @@ do
             end
 
             if #farps_resupply_list > 0 then
-                local farp_resupply_menu = missionCommands.addSubMenuForGroup(gr_id,"FARP Resupply", logistics_main_submenu)
+                local farp_resupply_menu = addLogisticsChild(missionCommands.addSubMenuForGroup(gr_id,"FARP Resupply", logistics_main_submenu))
                 CommandHandler.buildPagedMenuForGroup(gr_id, farp_resupply_menu, farps_resupply_list, 1)
             else
-                missionCommands.addCommandForGroup(gr_id, "No FARPs Available", logistics_main_submenu, function() end, nil)
+                addLogisticsChild(missionCommands.addCommandForGroup(gr_id, "No FARPs Available", logistics_main_submenu, function() end, nil))
             end
         end
     end
@@ -1030,6 +1085,21 @@ do
         -- If a timer is already running, let it handle the pending flags when it fires
         if refresh_timer then return end
 
+        -- One player's menus failing to build must not stop the others, nor leave
+        -- refresh_timer set (which would block every later refresh)
+        local function refreshPlayerMenus(unit)
+            if not (unit and unit:isExist()) then return end
+            local gr = unit:getGroup()
+            if not gr then return end
+            local ok, err = pcall(function()
+                CommandHandler.initTaskingRequests(gr)
+                CommandHandler.resourcesRequests(gr)
+            end)
+            if not ok then
+                MissionLogger:error("Menu refresh failed for " .. tostring(unit:getName()) .. ": " .. tostring(err))
+            end
+        end
+
         -- Schedule the refresh for 5 seconds in the future
         refresh_timer = timer.scheduleFunction(function()
             MissionLogger:info("Executing pending menu refreshes...")
@@ -1038,15 +1108,8 @@ do
             if pending_refresh_sides[coalition.side.RED] then
                 MissionLogger:info("Refreshing RED menus")
 
-                local red_players = coalition.getPlayers(coalition.side.RED)
-                for _, unit in ipairs(red_players) do
-                    if unit and unit:isExist() then
-                        local gr = unit:getGroup()
-                        if gr then
-                            CommandHandler.initTaskingRequests(gr)
-                            CommandHandler.resourcesRequests(gr)
-                        end
-                    end
+                for _, unit in ipairs(coalition.getPlayers(coalition.side.RED)) do
+                    refreshPlayerMenus(unit)
                 end
 
                 -- Reset flag
@@ -1057,15 +1120,8 @@ do
             if pending_refresh_sides[coalition.side.BLUE] then
                 MissionLogger:info("Refreshing BLUE menus")
 
-                local blue_players = coalition.getPlayers(coalition.side.BLUE)
-                for _, unit in ipairs(blue_players) do
-                    if unit and unit:isExist() then
-                        local gr = unit:getGroup()
-                        if gr then
-                            CommandHandler.initTaskingRequests(gr)
-                            CommandHandler.resourcesRequests(gr)
-                        end
-                    end
+                for _, unit in ipairs(coalition.getPlayers(coalition.side.BLUE)) do
+                    refreshPlayerMenus(unit)
                 end
 
                 -- Reset flag
@@ -1081,18 +1137,18 @@ do
         if not gr or not gr.isExist or not gr:isExist() then return end
         local gr_id = gr:getID()
 
-        CommandHandler.clearMenu(gr, "tasking_main")
+        CommandHandler.destroySelectMenu(gr_id)
 
         local side = gr:getCoalition()
         local unit = gr:getUnit(1)
 
         if not unit or not unit:isExist() or not unit.getCoalition then
+            CommandHandler.clearMenu(gr, "tasking_main")
             return
         end
 
-        -- Create the root menu for this update
-        local tasking_main_submenu = missionCommands.addSubMenuForGroup(gr_id,"Request Tasking",nil)
-        CommandHandler.addToMenuTracking(gr_id, tasking_main_submenu, "tasking_main")
+        -- Keep the root where it is in the F10 list and rebuild its contents (#72)
+        local tasking_main_submenu = CommandHandler.resetPersistentRoot(gr_id, "tasking_main", "Request Tasking")
 
         local function getSideCommsTowers()
             if side == coalition.side.BLUE then
@@ -1650,7 +1706,9 @@ do
             end
         end
 
-        CommandHandler.buildPagedMenuForGroup(gr_id, tasking_main_submenu, era_tasking_list, 1)
+        for _, child_path in ipairs(CommandHandler.buildPagedMenuForGroup(gr_id, tasking_main_submenu, era_tasking_list, 1)) do
+            CommandHandler.trackRootChild(gr_id, "tasking_main", child_path)
+        end
 
     end
 
@@ -1665,11 +1723,13 @@ do
     ---@param parent_menu any
     ---@param command_list CommandItemPagedMenu[]
     ---@param start_index number
+    ---@return table[] paths of the items created directly under parent_menu
     function CommandHandler.buildPagedMenuForGroup(group_id, parent_menu, command_list, start_index)
         start_index = start_index or 1
         local total_items = #command_list
         local remaining = total_items - start_index + 1
         local max_per_page = 9 -- Reserve 1 slot for "Next Page"
+        local created = {}
 
         if remaining <= 10 then
             max_per_page = 10
@@ -1682,19 +1742,22 @@ do
             if item.submenu then
                 -- Item is a nested menu structure
                 local sub_menu = missionCommands.addSubMenuForGroup(group_id, item.name, parent_menu)
+                table.insert(created, sub_menu)
                 -- Recursively build the submenu
                 CommandHandler.buildPagedMenuForGroup(group_id, sub_menu, item.submenu, 1)
             else
                 -- Item is a standard command
-                missionCommands.addCommandForGroup(group_id, item.name, parent_menu, item.func, item.arg)
+                table.insert(created, missionCommands.addCommandForGroup(group_id, item.name, parent_menu, item.func, item.arg))
             end
         end
 
         -- If there are items left, create a Next Page submenu and recurse
         if end_index < total_items then
             local next_menu = missionCommands.addSubMenuForGroup(group_id, "Next Page >>", parent_menu)
+            table.insert(created, next_menu)
             CommandHandler.buildPagedMenuForGroup(group_id, next_menu, command_list, end_index + 1)
         end
+        return created
     end
 
 
