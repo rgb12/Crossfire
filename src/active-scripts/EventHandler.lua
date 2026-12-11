@@ -1,4 +1,23 @@
 ev = {}
+
+-- Player helicopters with a capture in progress, by unit name
+ev.heli_captures = {}
+
+--- Only helicopters that can carry CTLD troops capture a neutral zone by landing in
+--- it (#260): attack helicopters such as the AH-64 cannot.
+---@param unit Unit
+---@return boolean
+function ev.canHelicopterCapture(unit)
+    local type_name = unit and unit.getTypeName and unit:getTypeName()
+    if not type_name then return false end
+    for _, limits in ipairs(ctld.aircraft_limits or {}) do
+        if limits.aircraft_type == type_name and (limits.max_troops or 0) > 0 then
+            return true
+        end
+    end
+    return false
+end
+
 function ev:onEvent(event)
     if event.id == world.event.S_EVENT_BIRTH then
         ---@type Unit
@@ -277,22 +296,40 @@ function ev:onEvent(event)
                 -- check if heli landed in neutral zone
                 for _,zone in ipairs(zones) do
                     if zone.side == coalition.side.NEUTRAL and zone:isPointInsideZone(unit:getPoint()) then
+                        if not ev.canHelicopterCapture(unit) then
+                            trigger.action.outTextForUnit(u_id, "Unable to capture ".. zone.name ..", ".. unit:getTypeName() .." cannot carry troops.", 10)
+                            trigger.action.outSoundForUnit(u_id, "transmission1.ogg")
+                            break
+                        end
+                        -- A bounce or second touchdown must not start a second capture
+                        if ev.heli_captures[unit_name] then break end
+                        ev.heli_captures[unit_name] = true
+
                         trigger.action.outTextForUnit(u_id, "Allied forces deployed at ".. zone.name..". Hold position.", 15)
                         trigger.action.outSoundForUnit(u_id, "radio click.ogg")
 
                         timer.scheduleFunction(function ()
-                            local was_neutral = zone.side == coalition.side.NEUTRAL
-                            zone:capture(unit_coalition)
+                            ev.heli_captures[unit_name] = nil
 
+                            -- The zone is only taken if the helicopter held position until the
+                            -- troops were in, and nobody else took the zone meanwhile
                             local unit_check = Unit.getByName(unit_name)
                             if not (unit_check and unit_check:isExist() and unit_check:getLife() > 0) then return end
-                            if unit_check:getPlayerName() ~= player_name or unit_check:inAir() then return end
-                            if zone.side ~= unit_coalition or not zone:isPointInsideZone(unit_check:getPoint()) then return end
+                            if unit_check:getPlayerName() ~= player_name then return end
+                            if zone.side ~= coalition.side.NEUTRAL then return end
+                            if unit_check:inAir() or not zone:isPointInsideZone(unit_check:getPoint()) then
+                                trigger.action.outTextForUnit(u_id, "Capture of ".. zone.name .." failed, position not held.", 10)
+                                trigger.action.outSoundForUnit(u_id, "transmission1.ogg")
+                                return
+                            end
+
+                            zone:capture(unit_coalition)
+                            MissionLogger:info(player_name .. " captured " .. zone.name .. " with " .. unit_check:getTypeName())
 
                             local user = ExperienceManager:fetchUser(unit_check)
                             if not user then return end
                             local capture_xp = Config.reward_system.xp_per_zone_captured or 0
-                            if was_neutral and capture_xp > 0 then
+                            if capture_xp > 0 then
                                 trigger.action.outTextForUnit(u_id, "Captured, +" .. capture_xp .. "XP", 5)
                                 user.unclaimed_xp = user.unclaimed_xp + capture_xp
                             end
