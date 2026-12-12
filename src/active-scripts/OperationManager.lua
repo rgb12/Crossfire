@@ -3442,6 +3442,7 @@ do
     local CONVOY_ESCORT_TICK = 10 -- (seconds) convoy / ambush check interval
     local CONVOY_ROUTE_SAMPLE = 500 -- (meters) spacing of the stored road route points
     local CONVOY_MAX_PATH_SEARCHES = 3 -- road path searches per generation pass
+    local CONVOY_FAILED_PAIR_TTL = 900 -- (seconds) how long a pair without a valid road route is skipped
 
     local DEFAULT_AMBUSH_COMPOSITION = {
         { role = "INFANTRY_AT", count = 2 },
@@ -3598,11 +3599,19 @@ do
         -- Zones closest to the fighting first
         table.sort(destinations, function(a, b) return front_dist[a] < front_dist[b] end)
 
+        -- Pairs whose road route failed recently are skipped, so each pass tries new pairs
+        local now = timer.getTime()
+        self.convoy_failed_pairs = self.convoy_failed_pairs or {}
+        local failed = self.convoy_failed_pairs
+        for key, expires in pairs(failed) do
+            if expires <= now then failed[key] = nil end
+        end
+
         local searches = 0
         for _, destination in ipairs(destinations) do
             local candidates = {}
             for _, source in ipairs(sources) do
-                if source.name ~= destination.name then
+                if source.name ~= destination.name and not failed[source.name .. ">" .. destination.name] then
                     -- A road is never shorter than the straight line
                     local straight = mist.utils.get2DDist(source.zone.point, destination.zone.point)
                     if straight <= max_road then
@@ -3621,6 +3630,7 @@ do
                         self:createConvoyEscortOperation(candidate.zone, destination, route, road_length))
                     return
                 end
+                failed[candidate.zone.name .. ">" .. destination.name] = now + CONVOY_FAILED_PAIR_TTL
             end
         end
     end
