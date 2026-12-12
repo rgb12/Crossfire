@@ -90,7 +90,7 @@ do
     ---@return string|nil
     local function getTimeoutKey(unit)
         if not unit or not unit.getPlayerName then return nil end
-        return unit:getPlayerName() or unit:getName()
+        return ExperienceManager.getUserKey(unit) or unit:getName()
     end
 
     --- Records a leave timeout for the player controlling the given unit.
