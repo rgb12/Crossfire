@@ -2736,13 +2736,18 @@ end
 ---@field seen_at number last time the crate was seen in the bay
 ---@field released_at number|nil time the crate was first seen out of the bay in flight
 ---@field landed_at number|nil time the crate was first seen at rest on the ground
----@field point vec3|nil resting point
+---@field point vec3|nil resting point (or current point while falling)
+---@field last_point vec3|nil last known position, used to find the crate if DCS replaces it
+---@field ready boolean|nil rested at least unpack_delay seconds
+---@field crg_logged boolean|nil
 ---@field incomplete_notified boolean|nil
 
 ---@type table<string, AirdropCrate>
 ctld.airdrop_crates = {}
 ctld.airdrop_tick_interval = 5          -- (seconds) between airdrop checks
 ctld.airdrop_tracking_timeout = 20*60   -- (seconds) a released crate that never unpacks is forgotten after this
+ctld.airdrop_settle_window = 3*60       -- (seconds) after release during which a falling crate holds back its drop site
+ctld.airdrop_replacement_radius = 500   -- (meters) search radius for a dropped crate replaced by a new object
 ctld.airdrop_ticking = false
 
 ---Reads a Config.c130_airdrop option, falling back when an external config lacks it.
@@ -2835,6 +2840,7 @@ function ctld.airdropScanCargoBay(unit, now)
                     entry.heading = heading
                     entry.operation_id = op_context and op_context.operation_id or nil
                     entry.seen_at = now
+                    entry.last_point = obj:getPoint()
                 end
             end
             return true
@@ -2868,11 +2874,60 @@ function ctld.airdropResolveCrate(entry)
     return nil
 end
 
+---Fallback when a released crate's object is gone: DCS may replace dropped cargo with a new
+---object. Looks near the last known point for an untracked packed crate of the same part.
+---@param entry AirdropCrate
+---@param claimed table<string, boolean> crate names already adopted this tick
+---@return Object|nil obj
+---@return string|nil key
+function ctld.airdropFindReplacement(entry, claimed)
+    if not entry.last_point then return nil end
+    local part_name = ctld.getPackedPartName(entry.key)
+    local found, found_key = nil, nil
+    world.searchObjects({Object.Category.CARGO, Object.Category.STATIC}, {
+        id = world.VolumeType.SPHERE,
+        params = { point = entry.last_point, radius = ctld.airdrop_replacement_radius }
+    }, function(obj)
+        if obj and obj:isExist() and obj.getName and obj:getCoalition() == entry.side then
+            local name = obj:getName()
+            -- Crates still in a cargo bay belong to another load
+            if not ctld.isInCargoBay(name) and name ~= entry.key and not ctld.airdrop_crates[name]
+            and not claimed[name] and ctld.getPackedPartName(name) == part_name then
+                found, found_key = obj, name
+                return false
+            end
+        end
+        return true
+    end)
+    return found, found_key
+end
+
+---Whether a crate resting on the ground is out of the aircraft. A landed crate normally loses
+---its "CRG:" name; if it keeps it, it still counts once well away from the dropping aircraft.
+---@param entry AirdropCrate
+---@param obj Object
+---@return boolean
+function ctld.airdropIsOutOfAircraft(entry, obj)
+    if not ctld.isInCargoBay(obj:getName()) then return true end
+    local unit = Unit.getByName(entry.unit_name)
+    if unit and unit:isExist() and mist.utils.get2DDist(unit:getPoint(), obj:getPoint()) < 50 then
+        return false
+    end
+    if not entry.crg_logged then
+        entry.crg_logged = true
+        MissionLogger:info("C-130 airdrop: crate " .. entry.key .. " rests on the ground still named " .. obj:getName())
+    end
+    return true
+end
+
 ---Follows released crates down and unpacks the ones that have rested long enough.
 ---@param now number
 function ctld.airdropCheckCrates(now)
     local delay = ctld.airdropSetting("unpack_delay", 45)
-    local ready = {}
+    local candidates = {}   -- released crates that are ready, settling, or still falling
+    local renamed = {}      -- [old key] = new key, applied after the loop
+    local claimed = {}
+    local any_ready = false
     for key, entry in pairs(ctld.airdrop_crates) do
         if not entry.released_at then
             -- Aircraft gone (despawned, crashed, player left) while the crate was aboard
@@ -2880,52 +2935,90 @@ function ctld.airdropCheckCrates(now)
         else
             local obj = ctld.airdropResolveCrate(entry)
             if not obj then
-                ctld.airdrop_crates[key] = nil -- destroyed or unpacked manually
+                local new_key
+                obj, new_key = ctld.airdropFindReplacement(entry, claimed)
+                if obj then
+                    claimed[new_key] = true
+                    renamed[key] = new_key
+                    entry.obj = obj
+                    MissionLogger:info("C-130 airdrop: crate " .. key .. " was replaced by " .. new_key .. ", following it")
+                end
+            end
+            if not obj then
+                MissionLogger:info("C-130 airdrop: released crate " .. key .. " no longer exists (destroyed, replaced or unpacked manually), tracking stopped")
+                ctld.airdrop_crates[key] = nil
             elseif now - entry.released_at > ctld.airdrop_tracking_timeout then
-                MissionLogger:info("C-130 airdrop: stopped tracking crate " .. key)
+                MissionLogger:info("C-130 airdrop: stopped tracking crate " .. key .. " (current name " .. tostring(obj:getName())
+                    .. ", " .. (entry.landed_at and "on the ground" or "never came to rest") .. ")")
                 ctld.airdrop_crates[key] = nil
             else
                 local p = obj:getPoint()
+                entry.last_point = p
                 local agl = p.y - land.getHeight({ x = p.x, y = p.z })
                 local vel = obj.getVelocity and obj:getVelocity() or { x = 0, y = 0, z = 0 }
                 local speed = math.sqrt(vel.x ^ 2 + vel.y ^ 2 + vel.z ^ 2)
-                if agl < 5 and speed < 1 and not ctld.isInCargoBay(obj:getName()) then
+                entry.ready = false
+                if agl < 5 and speed < 1 and ctld.airdropIsOutOfAircraft(entry, obj) then
                     if land.getSurfaceType({ x = p.x, y = p.z }) == land.SurfaceType.WATER then
+                        MissionLogger:info("C-130 airdrop: crate " .. key .. " landed in water")
                         ctld.airdrop_crates[key] = nil -- lost at sea, cannot be unpacked
                     else
                         entry.landed_at = entry.landed_at or now
                         entry.point = p
-                        if now - entry.landed_at >= delay then
-                            table.insert(ready, entry)
-                        end
+                        entry.ready = now - entry.landed_at >= delay
+                        any_ready = any_ready or entry.ready
+                        table.insert(candidates, entry)
                     end
                 else
                     entry.landed_at = nil
+                    entry.point = p
+                    -- A crate still falling holds its neighbours back for a while only
+                    if now - entry.released_at < ctld.airdrop_settle_window then
+                        table.insert(candidates, entry)
+                    end
                 end
             end
         end
     end
-    if #ready == 0 then return end
+    for old_key, new_key in pairs(renamed) do
+        local entry = ctld.airdrop_crates[old_key]
+        if entry then
+            ctld.airdrop_crates[old_key] = nil
+            entry.key = new_key
+            ctld.airdrop_crates[new_key] = entry
+        end
+    end
+    if not any_ready then return end
 
-    -- Crates resting near each other form one drop site
+    -- Crates chained within gather_radius of each other form one drop site (a stick of crates
+    -- lands in a line). A site waits until none of its crates is still falling or settling, so
+    -- all the parts of a multi-crate unit or SAM system deploy together.
     local radius = ctld.airdropSetting("gather_radius", 150)
-    local sites = {}
-    for _, entry in ipairs(ready) do
-        local site = nil
-        for _, s in ipairs(sites) do
-            if s.side == entry.side and mist.utils.get2DDist(s.center, entry.point) <= radius then
-                site = s
-                break
+    local assigned = {}
+    for i, first in ipairs(candidates) do
+        if not assigned[i] then
+            assigned[i] = true
+            local site = { side = first.side, center = nil, entries = {} }
+            local queue, all_ready = { first }, true
+            local head = 1
+            while queue[head] do
+                local entry = queue[head]
+                head = head + 1
+                table.insert(site.entries, entry)
+                all_ready = all_ready and entry.ready
+                for j, other in ipairs(candidates) do
+                    if not assigned[j] and other.side == entry.side
+                    and mist.utils.get2DDist(entry.point, other.point) <= radius then
+                        assigned[j] = true
+                        table.insert(queue, other)
+                    end
+                end
+            end
+            if all_ready then
+                site.center = site.entries[1].point
+                ctld.airdropDeploySite(site)
             end
         end
-        if not site then
-            site = { side = entry.side, center = entry.point, entries = {} }
-            table.insert(sites, site)
-        end
-        table.insert(site.entries, entry)
-    end
-    for _, site in ipairs(sites) do
-        ctld.airdropDeploySite(site)
     end
 end
 
