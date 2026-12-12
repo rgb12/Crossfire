@@ -1019,6 +1019,137 @@ Config = {
         spawn_if_no_cap = true,
     },
 
+    -- (table) AI escort for players: a pair of AI aircraft flies the DCS Escort
+    -- task on a player's group. Fixed-wing players get two fighters of the
+    -- side's CAP template from the parking of the closest friendly airbase that
+    -- has them, their payload and the supplies. Helicopter players get two
+    -- attack helicopters (see helo below). The pair launches once the player is
+    -- airborne and flies home when the operation ends, the player stays on the
+    -- ground or leaves, or after max_duration.
+    ai_escort = {
+        -- (bool) send a pair automatically when a player accepts an operation
+        -- at risk from enemy fighters (see the distances below). Escort
+        -- operations never get one.
+        auto = true,
+        -- (bool) F10 > Request Tasking > Request AI Escort for the aircraft
+        -- types in request_types
+        request = true,
+        -- (table<string>) aircraft types that can request an escort
+        request_types = {
+            "A-10A",
+            "A-10C",
+            "A-10C_2",
+            "Su-25",
+            "Su-25T",
+            "AV8BNA",
+            "C-130J-30",
+            "UH-1H",
+            "Mi-8MT",
+            "Mi-24P",
+            "CH-47Fbl1",
+            "UH-60L",
+            "AH-64D_BLK_II",
+            "Ka-50",
+            "Ka-50_3",
+            "SA342L",
+            "SA342M",
+            "SA342Mistral",
+            "SA342Minigun",
+            "OH58D",
+        },
+        -- (table<enum>) operation types that never get an automatic escort
+        skip_operation_types = {
+            OperationTypes.CAP,
+            OperationTypes.INTERCEPT,
+        },
+        -- (int) (meters) an operation is at risk when an enemy airbase with a
+        -- working runway is this close to its target...
+        enemy_airbase_distance = 100*1000,
+        -- (int) (meters) ...or an enemy CAP or intercept flight is this close to
+        -- its target (a player hunted by enemy fighters is always at risk)
+        enemy_cap_distance = 80*1000,
+        -- (int) (seconds) when the operation can be escorted by players, time
+        -- given to a pilot to take that Escort operation before the AI pair is
+        -- sent instead
+        human_grace = 90,
+        -- (string) key of supplies.tasking_costs the escort costs
+        cost_key = "CAP",
+        -- (number) (fraction) an automatic escort is not sent from an airbase
+        -- that would drop under this share of its supplies cap (requests only
+        -- need the cost)
+        keep_supplies_share = 0.5,
+        -- (int) (meters) only airbases this close to the player send the pair
+        max_source_distance = 200*1000,
+        -- (int) escort pairs out at once, per side
+        max_active_per_side = 2,
+        -- (int) (seconds) the pair escorts for at most this long
+        max_duration = 45*60,
+        -- (int) (seconds) the pair orbits overhead while the player is on the
+        -- ground, and goes home after this long
+        ground_release = 10*60,
+        -- (int) (seconds) a pair sent home and still flying after this long is
+        -- removed
+        return_timeout = 30*60,
+        -- (bool) F10 > Request Tasking > AI Escort Orders while the pair is
+        -- out: status, rejoin, hold here, help with my target, go home
+        orders_menu = true,
+        -- (table) (meters) fighters: where they fly from the player (x ahead,
+        -- y above, z right)
+        pos = { x = -300, y = 150, z = 400 },
+        -- (int) (meters) fighters: engage threats this far from the player
+        engage_dist = 60*1000,
+        -- (table<string>) fighters: what they engage
+        targets = { "Planes", "Helicopters" },
+
+        -- (table) helicopter players get two attack helicopters, started in the
+        -- air next to the airbase and taken from its warehouse
+        helo = {
+            -- (bool) false: helicopter players get the fighters
+            enable = true,
+            -- (table) per side: type, fuel (kg), flares, chaff, and the CLSID on
+            -- each of the four pylons
+            blue = {
+                type = "AH-64D_BLK_II",
+                fuel = 1140,
+                flare = 60,
+                chaff = 30,
+                pylons = {
+                    "{88D18A5E-99C8-4B04-B40B-1C02F2018B6E}",
+                    "{M261_M151_M433}",
+                    "{M261_M151_M433}",
+                    "{88D18A5E-99C8-4B04-B40B-1C02F2018B6E}",
+                },
+            },
+            red = {
+                type = "Ka-50_3",
+                fuel = 1450,
+                flare = 128,
+                chaff = 0,
+                pylons = {
+                    "{A6FD14D3-6D30-4C85-88A7-8D17BEE120E2}",
+                    "{6A4B9E69-64FE-439a-9163-3A87FB6A4D81}",
+                    "{6A4B9E69-64FE-439a-9163-3A87FB6A4D81}",
+                    "{A6FD14D3-6D30-4C85-88A7-8D17BEE120E2}",
+                },
+            },
+            -- (table) (meters) where they fly from the player
+            pos = { x = -150, y = 20, z = 120 },
+            -- (table<string>) what they engage near the player
+            targets = { "Helicopters", "Air Defence" },
+            -- (int) (meters)
+            engage_dist = 8000,
+            -- (int) (meters) height above the ground on the way in and home
+            height = 60,
+            -- (int) (m/s)
+            speed = 55,
+            -- (int) (meters) "Help with my target": they also attack ground
+            -- targets this close to the operation's target...
+            assist_radius = 3500,
+            -- (table<string>) ...of these kinds
+            assist_targets = { "Ground Units", "Air Defence" },
+        },
+    },
+
     -- (table) periodic large-scale offensives.
     major_offensive = {
         -- (bool) enable/disable the major offensive for BLUE
