@@ -490,6 +490,7 @@ do
             [Stocks.Aircraft.AH64D_BLKII]                = StockTypes.ATTACK_HELICOPTER,
             [Stocks.Aircraft.AH64A]                = StockTypes.ATTACK_HELICOPTER,
             [Stocks.Aircraft.AH64D]                = StockTypes.ATTACK_HELICOPTER,
+            [Stocks.Aircraft.MI28N]                = StockTypes.ATTACK_HELICOPTER,
             [Stocks.Aircraft.UH_60L]                = StockTypes.LOGISTICS_HELICOPTER,
             [Stocks.Aircraft.UH60A]                = StockTypes.LOGISTICS_HELICOPTER,
 
@@ -1138,6 +1139,111 @@ do
 
         warehouse:setItem(heli_type, count - 1)
         return true
+    end
+
+    -- Payloads of the helicopters placed in the mission editor (player slots, templates),
+    -- keyed by unit type, so AI attack helicopters get a loadout valid for their airframe.
+    ---@type table<string, table>|nil
+    local helo_payloads = nil
+
+    -- Air-to-air stores do not count towards an attack loadout
+    local AA_STORE_PATTERNS = { "Mistral", "Stinger", "Igla", "AIM", "R%-60", "9M39" }
+
+    -- Attack helicopters with an internal gun: still useful for CAS with empty pylons
+    local INTERNAL_GUN_HELOS = {
+        ["Mi-24P"] = true, ["Mi-24V"] = true, ["Ka-50"] = true, ["Ka-50_3"] = true, ["Mi-28N"] = true,
+        ["AH-64A"] = true, ["AH-64D"] = true, ["AH-64D_BLK_II"] = true, ["AH-1W"] = true,
+    }
+
+    -- Never launched as AI attack helicopters (air-to-air loadout only)
+    local NO_CAS_HELOS = { ["SA342Mistral"] = true }
+
+    ---@param pylon table
+    ---@return boolean
+    local function isAirToGroundStore(pylon)
+        local clsid = type(pylon) == "table" and pylon.CLSID
+        if type(clsid) ~= "string" then return false end
+        for _, pattern in ipairs(AA_STORE_PATTERNS) do
+            if string.find(clsid, pattern) then return false end
+        end
+        return true
+    end
+
+    ---@param heli_type string
+    ---@return table|nil payload shared cached table, do not modify
+    local function findHeloPayload(heli_type)
+        if not helo_payloads then
+            helo_payloads = {}
+            local pylon_counts = {}
+            for _, coal_data in pairs((env.mission and env.mission.coalition) or {}) do
+                for _, ctry in pairs(coal_data.country or {}) do
+                    for _, grp in pairs((ctry.helicopter and ctry.helicopter.group) or {}) do
+                        for _, u in pairs(grp.units or {}) do
+                            local payload = u.type and u.payload
+                            if payload and type(payload.pylons) == "table" then
+                                -- Keep the loadout with the most air-to-ground stores seen for each type
+                                local n = 0
+                                for _, pylon in pairs(payload.pylons) do
+                                    if isAirToGroundStore(pylon) then n = n + 1 end
+                                end
+                                if n > (pylon_counts[u.type] or 0) then
+                                    pylon_counts[u.type] = n
+                                    helo_payloads[u.type] = payload
+                                end
+                            end
+                        end
+                    end
+                end
+            end
+        end
+        return helo_payloads[heli_type]
+    end
+
+    ---@param heli_type string
+    ---@return table|nil payload copy of a mission placed loadout for this type
+    function WarehouseManager:getAttackHeloPayload(heli_type)
+        local payload = findHeloPayload(heli_type)
+        return payload and mist.utils.deepCopy(payload) or nil
+    end
+
+    ---@type table<coalition.side, string[]>
+    local attack_helo_types = {}
+
+    --- Attack helicopter type to launch from a FARP warehouse: enabled for the side
+    --- (era + whitelist) and above the aircraft reserve. Types with a known air-to-ground
+    --- loadout come first, then the best stocked one. Types without an internal gun are
+    --- only used when such a loadout exists.
+    ---@param airbase Airbase linked FARP / roadbase airbase
+    ---@param side coalition.side
+    ---@return string|nil heli_type, integer available airframes above the reserve
+    function WarehouseManager:getAttackHeloForFarp(airbase, side)
+        if not airbase or airbase:getCoalition() ~= side then return nil, 0 end
+        local warehouse = airbase:getWarehouse()
+        if not warehouse then return nil, 0 end
+
+        if not attack_helo_types[side] then
+            attack_helo_types[side] = {}
+            for heli_type in pairs(EraSystem.getEnabledAircraft(side)) do
+                if self:classifyAircraftRole(heli_type) == StockTypes.ATTACK_HELICOPTER
+                and not NO_CAS_HELOS[heli_type] then
+                    table.insert(attack_helo_types[side], heli_type)
+                end
+            end
+        end
+
+        local reserve = self:getAircraftReserveThreshold()
+        local best_type, best_avail, best_armed = nil, 0, false
+        for _, heli_type in ipairs(attack_helo_types[side]) do
+            local avail = (warehouse:getItemCount(heli_type) or 0) - reserve
+            local armed = findHeloPayload(heli_type) ~= nil
+            if avail > 0 and (armed or INTERNAL_GUN_HELOS[heli_type]) then
+                if not best_type or (armed and not best_armed)
+                or (armed == best_armed and avail > best_avail) then
+                    best_type, best_avail, best_armed = heli_type, avail, armed
+                end
+            end
+        end
+        return best_type, best_avail
     end
 
     ---@param airbase_name string
