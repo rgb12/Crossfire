@@ -47,7 +47,7 @@ AIEscort = {}
 do
     ---@type AIEscortSlot[]
     AIEscort.slots = {}
-    -- pairs sent home and not removed yet: { group_name, base_name, helo, since, ground_since }
+    -- pairs sent home and not removed yet: { group_name, base_name, side, helo, since, ground_since }
     AIEscort.returning = {}
 
     -- operations already looked at (weak keys: finished operations are forgotten)
@@ -83,13 +83,20 @@ do
         targets = AIR_TARGETS,
         helo = {
             enable = true,
+            max_source_distance = 60 * 1000,
             blue = {
-                type = "AH-64D_BLK_II", fuel = 1140, flare = 60, chaff = 30,
-                pylons = { "{88D18A5E-99C8-4B04-B40B-1C02F2018B6E}", "{M261_M151_M433}", "{M261_M151_M433}", "{88D18A5E-99C8-4B04-B40B-1C02F2018B6E}" },
+                [Eras.MODERN] = {
+                    type = "AH-64D_BLK_II", fuel = 1140, flare = 60, chaff = 30,
+                    pylons = { "{88D18A5E-99C8-4B04-B40B-1C02F2018B6E}", "{M261_M151_M433}", "{M261_M151_M433}", "{88D18A5E-99C8-4B04-B40B-1C02F2018B6E}" },
+                },
+                [Eras.LATECOLDWAR] = { type = "AH-64A", fuel = 1140, flare = 30, chaff = 30, pylons = {} },
             },
             red = {
-                type = "Ka-50_3", fuel = 1450, flare = 128, chaff = 0,
-                pylons = { "{A6FD14D3-6D30-4C85-88A7-8D17BEE120E2}", "{6A4B9E69-64FE-439a-9163-3A87FB6A4D81}", "{6A4B9E69-64FE-439a-9163-3A87FB6A4D81}", "{A6FD14D3-6D30-4C85-88A7-8D17BEE120E2}" },
+                [Eras.MODERN] = {
+                    type = "Ka-50_3", fuel = 1450, flare = 128, chaff = 0,
+                    pylons = { "{A6FD14D3-6D30-4C85-88A7-8D17BEE120E2}", "{6A4B9E69-64FE-439a-9163-3A87FB6A4D81}", "{6A4B9E69-64FE-439a-9163-3A87FB6A4D81}", "{A6FD14D3-6D30-4C85-88A7-8D17BEE120E2}" },
+                },
+                [Eras.LATECOLDWAR] = { type = "Mi-24P", fuel = 1500, flare = 192, chaff = 0, pylons = {} },
             },
             pos = { x = -150, y = 20, z = 120 },
             targets = { "Helicopters", "Air Defence" },
@@ -171,13 +178,17 @@ do
         return nil
     end
 
-    ---Pairs launched (or launching) for a side.
+    ---Pairs of a side in the air or on their way: launched (or launching), and sent home but not
+    ---removed yet, so that ordering a pair home and requesting a new one cannot exceed the limit.
     ---@param side coalition.side
     ---@return number
     function AIEscort.activeCount(side)
         local n = 0
         for _, slot in ipairs(AIEscort.slots) do
             if slot.side == side and slot.group_name then n = n + 1 end
+        end
+        for _, r in ipairs(AIEscort.returning) do
+            if r.side == side then n = n + 1 end
         end
         return n
     end
@@ -189,12 +200,32 @@ do
         return (costs and costs[cfg("cost_key")]) or (costs and costs.CAP) or 800
     end
 
+    ---The side's escort helicopter for the selected era(s), or nil when none is defined or its type
+    ---does not belong to the era (the player then gets the fighters). helo.blue / helo.red are
+    ---keyed by era; a single definition (with a type) is accepted too.
     ---@param side coalition.side
     ---@return table|nil helicopter definition of the side
     local function heloDef(side)
-        local def = heloCfg(side == coalition.side.RED and "red" or "blue")
-        if type(def) == "table" and def.type then return def end
+        local defs = heloCfg(side == coalition.side.RED and "red" or "blue")
+        if type(defs) ~= "table" then return nil end
+        local era_aircraft = EraSystem.getEraAircraft()
+        local function usable(def)
+            return type(def) == "table" and def.type ~= nil and era_aircraft[def.type] == true
+        end
+        if defs.type then return usable(defs) and defs or nil end
+        -- the newest selected era first
+        local eras = EraSystem.getSelectedEras()
+        for i = #eras, 1, -1 do
+            if usable(defs[eras[i]]) then return defs[eras[i]] end
+        end
         return nil
+    end
+
+    ---Helicopter players get the helicopter pair when one is defined for their side and era.
+    ---@param unit Unit
+    ---@return boolean
+    local function wantsHelo(unit)
+        return isHelicopter(unit) and heloCfg("enable") ~= false and heloDef(unit:getCoalition()) ~= nil
     end
 
     ---@param zone ZoneHandler
@@ -304,7 +335,8 @@ do
     ---@param keep_share number
     ---@return ZoneHandler|nil, string|nil why_not
     function AIEscort.findSource(side, point, helo, keep_share)
-        local max_dist = cfg("max_source_distance")
+        -- helicopters are slow: they come from closer airbases only
+        local max_dist = helo and heloCfg("max_source_distance") or cfg("max_source_distance")
         local candidates = {}
         for _, zone in ipairs(zones or {}) do
             if zone.side == side and zone.zone_type == ZoneTypes.AIRBASE and zone.airbase_name and zone.zone then
@@ -623,7 +655,7 @@ do
             leader = unit:getPlayerName(),
             leader_unit = unit:getName(),
             manual = manual,
-            helo = isHelicopter(unit) and heloCfg("enable") ~= false,
+            helo = wantsHelo(unit),
             launch_at = now(),
         }
         table.insert(AIEscort.slots, slot)
@@ -643,11 +675,23 @@ do
         end
         local lead = grp:getUnit(1)
         if scrap and not helo and not lead:inAir() then
-            -- still on the ramp: give the airframes back and remove it
+            -- still on the ramp: give back the airframes, the CAP payload DCS took at the parking
+            -- spawn and the supplies, and remove it
             local zone = base_name and ZoneHandler.getFromName(base_name)
             local airbase = zone and zone.airbase_name and Airbase.getByName(zone.airbase_name)
             local warehouse = airbase and airbase:getWarehouse()
-            if warehouse then warehouse:addItem(lead:getTypeName(), grp:getSize()) end
+            if warehouse then
+                warehouse:addItem(lead:getTypeName(), grp:getSize())
+                local payload = WarehouseManager:getAIPayload(grp:getCoalition(), AITaskTypes.CAP)
+                for wpn_id, amount in pairs(payload or {}) do
+                    if WarehouseManager.isWarehouseTrackable(wpn_id) then warehouse:addItem(wpn_id, amount) end
+                end
+            end
+            if zone then
+                local cap = suppliesCap(zone)
+                local supplies = (zone.local_supplies or 0) + AIEscort.cost()
+                zone.local_supplies = cap > 0 and math.min(supplies, cap) or supplies
+            end
             EnrouteManager:remove(group_name)
             grp:destroy()
             log(group_name .. " removed before take-off")
@@ -676,7 +720,9 @@ do
             grp:destroy()
             return
         end
-        table.insert(AIEscort.returning, { group_name = group_name, base_name = base_name, helo = helo, since = now() })
+        table.insert(AIEscort.returning, {
+            group_name = group_name, base_name = base_name, side = grp:getCoalition(), helo = helo, since = now(),
+        })
     end
 
     ---@param slot AIEscortSlot
@@ -689,8 +735,9 @@ do
         end
         if slot.group_name then
             AIEscort.sendHome(slot.group_name, slot.base_name, slot.helo, not slot.pair_airborne)
-            refreshTaskingMenu(slot)
         end
+        -- a launched pair had replaced the request entry with the orders: put the request back
+        if slot.launched_at then refreshTaskingMenu(slot) end
         if why then
             local leader = leaderUnit(slot)
             if leader then tell(leader, "AI escort: " .. why .. ".", 10) end
@@ -945,7 +992,7 @@ do
             return reject("AI escort requires " .. comms .. "/" .. required .. " active COMMS towers.")
         end
 
-        local helo = isHelicopter(unit) and heloCfg("enable") ~= false
+        local helo = wantsHelo(unit)
         if helo and not EraSystem.isHelicopterEraCapable() then return reject("no escort helicopters in this era.") end
         if not helo and not EraSystem.isTaskTypeAllowed(AITaskTypes.CAP) then return reject("no escort fighters in this era.") end
 
@@ -978,7 +1025,7 @@ do
         local risky, reason = AIEscort.atRisk(mgr, op, unit)
         if not risky then return end
 
-        local helo = isHelicopter(unit) and heloCfg("enable") ~= false
+        local helo = wantsHelo(unit)
         local base, why = AIEscort.findSource(mgr.side, unit:getPoint(), helo, cfg("keep_supplies_share"))
         if not base then
             tell(unit, "AI ESCORT: " .. reason .. ".\nNo AI escort available: " .. why .. ".", 15)
@@ -1122,7 +1169,15 @@ do
                 local ok, err = pcall(AIEscort.updateSlot, slot)
                 if not ok then
                     log("update failed: " .. tostring(err))
-                    AIEscort.closeSlot(slot, nil)
+                    local closed, close_err = pcall(AIEscort.closeSlot, slot, nil)
+                    if not closed then
+                        log("close failed: " .. tostring(close_err))
+                        -- drop it anyway so that it stops counting against the side limit
+                        slot.closed = true
+                        for j = #AIEscort.slots, 1, -1 do
+                            if AIEscort.slots[j] == slot then table.remove(AIEscort.slots, j) end
+                        end
+                    end
                 end
             end
         end
@@ -1131,7 +1186,8 @@ do
     end
 
     timer.scheduleFunction(function(_, t)
-        AIEscort.tick()
+        local ok, err = pcall(AIEscort.tick)
+        if not ok then log("tick failed: " .. tostring(err)) end
         return t + TICK_INTERVAL
     end, nil, timer.getTime() + 31)
 end

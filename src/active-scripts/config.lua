@@ -941,6 +941,8 @@ Config = {
             [AITaskTypes.TANKER]   = 1,
             -- (int)
             [AITaskTypes.RECON]    = 1,
+            -- (int) AI escort pairs (ai_escort below)
+            [AITaskTypes.AI_ESCORT] = 1,
         },
 
                 -- (table<enum,int>)
@@ -1106,30 +1108,54 @@ Config = {
         helo = {
             -- (bool) false: helicopter players get the fighters
             enable = true,
-            -- (table) per side: type, fuel (kg), flares, chaff, and the CLSID on
-            -- each of the four pylons
+            -- (int) (meters) only airbases this close to the player send
+            -- helicopters (they are slow, max_source_distance is for fighters)
+            max_source_distance = 60*1000,
+            -- (table) per side and era: type, fuel (kg), flares, chaff, and the
+            -- CLSID on each pylon. When the selected era(s) have no entry, or its
+            -- type is not in the era, helicopter players get the fighters.
             blue = {
-                type = "AH-64D_BLK_II",
-                fuel = 1140,
-                flare = 60,
-                chaff = 30,
-                pylons = {
-                    "{88D18A5E-99C8-4B04-B40B-1C02F2018B6E}",
-                    "{M261_M151_M433}",
-                    "{M261_M151_M433}",
-                    "{88D18A5E-99C8-4B04-B40B-1C02F2018B6E}",
+                [Eras.MODERN] = {
+                    type = "AH-64D_BLK_II",
+                    fuel = 1140,
+                    flare = 60,
+                    chaff = 30,
+                    pylons = {
+                        "{88D18A5E-99C8-4B04-B40B-1C02F2018B6E}",
+                        "{M261_M151_M433}",
+                        "{M261_M151_M433}",
+                        "{88D18A5E-99C8-4B04-B40B-1C02F2018B6E}",
+                    },
+                },
+                -- gun only
+                [Eras.LATECOLDWAR] = {
+                    type = "AH-64A",
+                    fuel = 1140,
+                    flare = 30,
+                    chaff = 30,
+                    pylons = {},
                 },
             },
             red = {
-                type = "Ka-50_3",
-                fuel = 1450,
-                flare = 128,
-                chaff = 0,
-                pylons = {
-                    "{A6FD14D3-6D30-4C85-88A7-8D17BEE120E2}",
-                    "{6A4B9E69-64FE-439a-9163-3A87FB6A4D81}",
-                    "{6A4B9E69-64FE-439a-9163-3A87FB6A4D81}",
-                    "{A6FD14D3-6D30-4C85-88A7-8D17BEE120E2}",
+                [Eras.MODERN] = {
+                    type = "Ka-50_3",
+                    fuel = 1450,
+                    flare = 128,
+                    chaff = 0,
+                    pylons = {
+                        "{A6FD14D3-6D30-4C85-88A7-8D17BEE120E2}",
+                        "{6A4B9E69-64FE-439a-9163-3A87FB6A4D81}",
+                        "{6A4B9E69-64FE-439a-9163-3A87FB6A4D81}",
+                        "{A6FD14D3-6D30-4C85-88A7-8D17BEE120E2}",
+                    },
+                },
+                -- gun only
+                [Eras.LATECOLDWAR] = {
+                    type = "Mi-24P",
+                    fuel = 1500,
+                    flare = 192,
+                    chaff = 0,
+                    pylons = {},
                 },
             },
             -- (table) (meters) where they fly from the player

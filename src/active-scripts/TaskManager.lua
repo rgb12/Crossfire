@@ -1205,7 +1205,7 @@ do
     ---@param ai_task_type AITaskTypes
     ---@return boolean
     function TaskManager:checkIfMaxTasksReached(airbase,side,ai_task_type)
-        local enroutes_from_airbase = EnrouteManager:findByFromZone(airbase,side,{AITaskTypes.CAS,AITaskTypes.CAP,AITaskTypes.SEAD,AITaskTypes.STRIKE,AITaskTypes.RECON,AITaskTypes.AWACS,AITaskTypes.TANKER})
+        local enroutes_from_airbase = EnrouteManager:findByFromZone(airbase,side,{AITaskTypes.CAS,AITaskTypes.CAP,AITaskTypes.SEAD,AITaskTypes.STRIKE,AITaskTypes.RECON,AITaskTypes.AWACS,AITaskTypes.TANKER,AITaskTypes.AI_ESCORT})
         if not enroutes_from_airbase then return false end
 
         if #enroutes_from_airbase >= Config.tasking.max_tasks_per_airbase then return true end
