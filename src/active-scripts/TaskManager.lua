@@ -1361,7 +1361,9 @@ do
                     side = side,
                     from_zone = from_zone,
                     group_name = grp.name,
-                    ai_task_type = ai_task_type
+                    ai_task_type = ai_task_type,
+                    heli_type = heli_type,
+                    flight_size = flight_size
                 })
                 self:setCASHELOTask(grp.name, ai_enroute_data, farp)
             end
