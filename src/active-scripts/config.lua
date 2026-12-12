@@ -260,6 +260,70 @@ Config = {
             max_xp = 14,
         },
 
+        -- (table) CONVOY ESCORT operations (helicopters): escort a friendly ground
+        -- convoy by road from a logistics zone or airbase to a friendly zone near the
+        -- frontline. Enemy ambush groups appear along the route as the convoy nears
+        -- them. On arrival the destination gains one tier (supplies if already 4/4).
+        helo_escort = {
+            -- (bool)
+            enabled = true,
+            -- (int) (meters) shortest road route offered
+            min_road_distance = 10*1000,
+            -- (int) (meters) longest road route offered
+            max_road_distance = 40*1000,
+            -- (int) (meters) the destination must lie within this distance of the frontline
+            max_distance_to_frontline = 60*1000,
+            -- (int) maximum convoy escort operations running at the same time per coalition
+            max_active = 2,
+            -- (string) GroupData.COMMON_ASSETS template used for the convoy
+            convoy_template = "attack_convoy",
+            -- (int) vehicles above this number are removed from the convoy (0 = keep the
+            -- whole template)
+            max_convoy_vehicles = 6,
+            -- (number) share of the convoy (0 to 1) that must reach the destination
+            min_survival_ratio = 0.5,
+            -- (int) (meters) the convoy waits at its departure zone until an escort is
+            -- this close to it
+            departure_radius = 3000,
+            -- (int) (seconds) the operation fails if no escort reached the convoy in time
+            max_wait_time = 15*60,
+            -- (int) (meters) the escort must stay within this distance of the convoy
+            max_escort_distance = 10*1000,
+            -- (int) (seconds) time allowed beyond max_escort_distance before failing
+            escort_distance_grace = 2*60,
+            -- (int) (seconds) a convoy not moving for this long is considered stuck
+            stuck_timeout = 5*60,
+            -- (int) (seconds) time limit per km of road once the convoy departed
+            seconds_per_km = 150,
+            -- (int) (seconds) added to the time limit
+            extra_time = 10*60,
+            -- (int) minimum number of enemy ambush groups along the route
+            min_ambushes = 1,
+            -- (int) maximum number of enemy ambush groups along the route
+            max_ambushes = 3,
+            -- (int) (meters) an ambush group spawns when the convoy gets this close to it
+            ambush_trigger_distance = 3000,
+            -- (table<table>) units of one ambush group: role from Stocks.GroundUnits
+            -- (INFANTRY, INFANTRY_AT, APC, IFV, TANK, AAA...) and count. Unit types follow
+            -- the era and the enemy coalition countries.
+            ambush_composition = {
+                -- (table)
+                { role = "INFANTRY_AT", count = 2 },
+                -- (table)
+                { role = "INFANTRY", count = 2 },
+                -- (table)
+                { role = "APC", count = 1 },
+            },
+            -- (int) (%) chance for each ambush group to include a MANPADS
+            manpads_chance = 30,
+            -- (int) (seconds) interval of the convoy status report to the escorts
+            status_interval = 30,
+            -- (int) XP reward range, multiplied by 100
+            min_xp = 12,
+            -- (int)
+            max_xp = 16,
+        },
+
         -- (int) (seconds) this is to set a cooldown for generating operations
         operation_refresh_time = 30,
 
@@ -531,6 +595,21 @@ Config = {
                 "F-4E-45MC",
                 "Mirage-F1CE",
                 "Mirage-F1EE",
+            },
+            -- (table<string>)
+            [OperationTypes.HELO_ESCORT] = {
+                "AH-64D_BLK_II",
+                "Ka-50",
+                "Ka-50_3",
+                "Mi-24P",
+                "Mi-8MT",
+                "UH-1H",
+                "UH-60L",
+                "OH58D",
+                "SA342L",
+                "SA342M",
+                "SA342Mistral",
+                "SA342Minigun",
             },
         },
         -- (int) maximum number of players (including leader) in a joint operation
