@@ -1156,12 +1156,11 @@ do
             return source_airbase
         end
 
-        --- Supply zone for a tasking that launches no aircraft (naval strike): the closest
-        --- friendly airbase to the target with an intact ammo depot and enough supplies.
+        --- Finds the closest friendly airbase to the target with an intact ammo depot and enough supplies.
         ---@param to_zone ZoneHandler|nil
         ---@param required_supplies number
         ---@return ZoneHandler|nil
-        local function resolveSupplyOnlyAirbase(to_zone, required_supplies)
+        local function closestSuppliedAirbase(to_zone, required_supplies)
             if not (to_zone and to_zone.zone) then return nil end
             local closest, closest_dist = nil, math.huge
             for _, zone in ipairs(zones) do
@@ -1253,12 +1252,10 @@ do
                 return
             end
 
-            -- The ship fires the missiles: no aircraft, runway or CAS rank is involved,
-            -- only an airbase with an ammo depot and enough supplies to pay for it.
             local cost = Config.supplies.tasking_costs.NAVAL_STRIKE
-            local supply_zone = resolveSupplyOnlyAirbase(to_zone, cost)
+            local supply_zone = closestSuppliedAirbase(to_zone, cost)
             if not supply_zone then
-                trigger.action.outTextForGroup(gr_id, "Request rejected, no coalition airbase with an operational Ammunition Depot has " .. cost .. " supplies.", 10)
+                trigger.action.outTextForGroup(gr_id, "Request rejected, no coalition airbase has " .. cost .. " supplies.", 10)
                 trigger.action.outSoundForGroup(gr_id, "Radio squelch.ogg")
                 return
             end
@@ -1271,7 +1268,6 @@ do
                 return
             end
 
-            -- Only pay once the strike is actually launched
             if TaskManager:requestNavalStrike(to_zone, ship_unit) then
                 deductSupplies(u, cost, supply_zone)
                 trigger.action.outTextForGroup(gr_id, cost .. " supplies used from " .. supply_zone.name .. ".", 10)
