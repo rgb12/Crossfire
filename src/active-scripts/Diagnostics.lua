@@ -12,7 +12,12 @@
       "-profile reset" zeroes it.
 
     Timing works by wrapping timer.scheduleFunction and world.addEventHandler, so this file is loaded
-    right after config.lua: every module loaded after it has its timers and handlers measured. The
+    right after config.lua: every module loaded after it has its timers and handlers measured.
+    mist.main is let through untouched: it re-schedules itself every 0.01 s and would bury everything
+    else, so functions run by mist.scheduleFunction (which mist.main dispatches) are not measured.
+    A handler or timer that runs inside another one (S_EVENT_BIRTH fired by coalition.addGroup in a
+    timer, say) is measured on its own and is also part of the outer one's time; the "Lua ... ms"
+    total of the status line only adds up the outermost calls, so nothing is counted twice there. The
     wrappers are transparent: same return values (timer ids, re-schedule times), errors propagate to
     DCS exactly as before, and handler fields stay readable through the proxy (mist.removeEventHandler
     looks for handler.id). With Config.diagnostics.enable or .timing off nothing is patched.
@@ -84,6 +89,7 @@ do
     local profile_since = timer.getTime()
     local longest = { ms = 0, key = "" }
     local calls_scheduled = 0
+    local interval_top_ms = 0         -- time of the outermost calls only, for the status line total
     local shots, bursts = 0, 0
 
     -- The function behind each key, to name it in reports. Weak, so nothing is kept alive by it.
@@ -112,7 +118,25 @@ do
         return key
     end
 
-    local function record(key, ms)
+    -- Nesting of measured calls. DCS calls timers and handlers one at a time, so a measured call that
+    -- starts while another is running was started by it. The depth is tied to the mission time, so a
+    -- callback that raised an error (and so never stepped back out) cannot skew a later frame.
+    local depth, depth_at = 0, -1
+
+    ---@return boolean outermost
+    local function enter()
+        local t = timer.getTime()
+        if depth_at ~= t then depth, depth_at = 0, t end
+        depth = depth + 1
+        return depth == 1
+    end
+
+    local function leave()
+        if depth > 0 then depth = depth - 1 end
+    end
+
+    local function record(key, ms, outermost)
+        if outermost then interval_top_ms = interval_top_ms + ms end
         local a = interval_acc[key]
         if not a then a = { ms = 0, n = 0, max = 0 } interval_acc[key] = a end
         a.ms, a.n = a.ms + ms, a.n + 1
@@ -135,16 +159,18 @@ do
     local proxies = {}
 
     local function wrappedSchedule(fn, arg, when)
-        if not D.timing_active or type(fn) ~= "function" then
+        if not D.timing_active or type(fn) ~= "function" or (type(mist) == "table" and fn == mist.main) then
             return orig.schedule(fn, arg, when)
         end
         calls_scheduled = calls_scheduled + 1
         local key = keyOf(fn, "timer")
         return orig.schedule(function(a, t)
             if not D.timing_active then return fn(a, t) end
+            local outermost = enter()
             local c0 = now_clock()
             local r = fn(a, t)
-            record(key, (now_clock() - c0) * 1000)
+            record(key, (now_clock() - c0) * 1000, outermost)
+            leave()
             return r
         end, arg, when)
     end
@@ -159,9 +185,11 @@ do
                 onEvent = function(_, event)
                     local f = handler.onEvent
                     if not D.timing_active then return f(handler, event) end
+                    local outermost = enter()
                     local c0 = now_clock()
                     local r = f(handler, event)
-                    record(keyOf(f, "event"), (now_clock() - c0) * 1000)
+                    record(keyOf(f, "event"), (now_clock() - c0) * 1000, outermost)
+                    leave()
                     return r
                 end,
             }, { __index = handler })
@@ -313,8 +341,8 @@ do
     ---@return string
     function D.statusLine()
         local rows = sortedRows(interval_acc)
-        local total_ms, calls = 0, 0
-        for _, r in ipairs(rows) do total_ms, calls = total_ms + r.ms, calls + r.n end
+        local total_ms, calls = interval_top_ms, 0
+        for _, r in ipairs(rows) do calls = calls + r.n end
         local top = {}
         for i = 1, math.min(5, setting("top_n"), #rows) do
             local r = rows[i]
@@ -354,6 +382,7 @@ do
             units, w and tostring(w) or "not counted", shots, bursts)
 
         interval_acc, longest, calls_scheduled, shots, bursts = {}, { ms = 0, key = "" }, 0, 0, 0
+        interval_top_ms = 0
         return line
     end
 
@@ -371,7 +400,7 @@ do
         end
         lines[#lines + 1] = string.format("=== Profile, last %.0f s of mission, top %d by %s ===",
             window, top_n, clock and "total time" or "calls (no os.clock, nothing timed)")
-        lines[#lines + 1] = "calls | total ms | avg ms | max ms | ms/min | function"
+        lines[#lines + 1] = "calls | total ms | avg ms | max ms | ms/min | function (times include timers and handlers run from inside)"
         for i = 1, math.min(top_n, #rows) do
             local r = rows[i]
             local per_min = window > 0 and (r.ms / window * 60) or 0

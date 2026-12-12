@@ -552,7 +552,8 @@ Config = {
         -- aircraft, statics, script memory, weapons in the air, busiest timers and handlers)
         interval = 60,
         -- (bool) count and time every timer and event handler, for the status line and the
-        -- Jupiter "-profile" report ("-profile reset" zeroes it). Costs two clock reads per call
+        -- Jupiter "-profile" report ("-profile reset" zeroes it). Costs two clock reads per call.
+        -- MIST's own 0.01 s main loop (and what mist.scheduleFunction runs) is not timed
         timing = true,
         -- (int) number of entries listed in the "-profile" report
         top_n = 20,
