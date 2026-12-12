@@ -264,7 +264,10 @@ do
         segment_front = {}
         front_count = 0
 
-        local join = (Config.ai_reinforcement and Config.ai_reinforcement.front_join_distance) or 15000
+        -- 0 or missing: use frontline_contact_range, so a gap left by a skipped
+        -- long cross-side edge does not split one front in two
+        local join = (Config.ai_reinforcement and Config.ai_reinforcement.front_join_distance) or 0
+        if join <= 0 then join = Config.frontline_contact_range or 80000 end
         local join_sq = join * join
         local parent = {}
         local function find(i)
@@ -304,6 +307,7 @@ do
             end
             segment_front[i] = root_to_front[r]
         end
+        MissionLogger:info("Frontline: " .. front_count .. " front(s) from " .. n .. " segment(s), join distance " .. join .. " m")
     end
 
     -- Number of separate fronts on the map (0 when there is no frontline).
