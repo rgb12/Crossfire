@@ -1601,7 +1601,7 @@ Config = {
                 -- (int) max flights of this task from the carrier at the same time
                 limit = 1,
                 -- (table<string,int>) weapons needed in the carrier warehouse for the whole flight, {} = no check
-                payload = { ["weapons.bombs.GBU_38"] = 4, ["weapons.missiles.AIM_9"] = 4 },
+                payload = { ["weapons.bombs.Mk_82"] = 4, ["weapons.missiles.AIM_9"] = 4 },
             },
             CAP = {
                 -- (string) template group name in the mission

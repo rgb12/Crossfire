@@ -515,7 +515,11 @@ do
             if flight.pin_departure and TaskManager:checkIfMaxTasksReached(source_zone, side, task) then
                 return false, source_zone.name .. " cannot handle more tasks"
             end
-            if not WarehouseManager:checkAircraftInStock(source_zone.airbase_name, task) then
+            if source_zone.carrier_source then
+                if not TaskManager:getCarrierCandidate(side, task, 2, to_zone and to_zone.zone.point) then
+                    return false, "carrier cannot launch it (limits, range or stock)"
+                end
+            elseif not WarehouseManager:checkAircraftInStock(source_zone.airbase_name, task) then
                 return false, "no aircraft in stock at " .. source_zone.name
             end
         elseif to_zone then

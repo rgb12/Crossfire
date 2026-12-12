@@ -162,7 +162,8 @@ do
         -- Ships (carrier): deck start linked to the ship unit, airdromeId is for land bases only.
         -- Hot start keeps deck time short. A failed deck spawn falls back to the air-spawn below.
         local desc = airbase.getDesc and airbase:getDesc()
-        if desc and desc.category == Airbase.Category.SHIP then
+        local on_ship = desc ~= nil and desc.category == Airbase.Category.SHIP
+        if on_ship then
             local ship = Unit.getByName(airbase:getName())
             local ship_id = (ship and ship:getID()) or airbase:getID()
             local wp1 = group_data.route.points[1]
@@ -207,7 +208,14 @@ do
                 local unit = g:getUnit(1)
                 if not unit or not unit:isExist() then return end
 
-                if mist.utils.get2DDist(unit:getPoint(), spawn_pos) < STUCK_MOVE_THRESH then
+                -- On a moving ship the deck moves too, so test "still on deck" instead of distance
+                local stuck
+                if on_ship then
+                    stuck = not unit:inAir()
+                else
+                    stuck = mist.utils.get2DDist(unit:getPoint(), spawn_pos) < STUCK_MOVE_THRESH
+                end
+                if stuck then
                     MissionLogger:info("[AI Spawn] '" .. spawned_name .. "' stuck at " .. airbase_name.. " (hasn't moved in " .. STUCK_CHECK_DELAY .. "s).  Air-spawning replacement.")
                     airSpawnOverAirbase(template_name, airbase, spawned_name, on_respawn)
                 end
@@ -379,6 +387,11 @@ do
         if target_point and mist.utils.get2DDist(src.zone.point, target_point) > max_range then return nil end
         if self:isCarrierTaskLimitReached(src, side, ai_task_type) then return nil end
         if not self:carrierHasAircraft(ai_task_type, aircraft_amount) then return nil end
+        -- Weapons checked here too, so a carrier without them leaves the task to a land airbase
+        if Config.enable_ai_payload_checks ~= false
+            and not self:carrierPayloadInStock(Airbase.getByName(src.airbase_name), ai_task_type) then
+            return nil
+        end
         return src
     end
 
@@ -521,6 +534,16 @@ do
                     MissionLogger:info("["..task_label.."] Runway inoperable at "..from_zone.name)
                     sendText(task_label.." unavailable from "..from_zone.name..", runway is inporable.")
                     return nil, nil
+                end
+
+                -- Pinned carrier source: re-check the carrier limits, range and stock at launch time
+                if from_zone.carrier_source then
+                    if not self:getCarrierCandidate(side, ai_task_type, 2, to_zone and to_zone.zone.point) then
+                        MissionLogger:info("["..task_label.."] Carrier cannot launch it now (limits, range or stock)")
+                        sendText(task_label.." unavailable from "..from_zone.name..", check aircraft availability, warehouse stock and tasking limits.")
+                        return nil, nil
+                    end
+                    return from_zone, nil
                 end
 
                 local in_stock, template_gr_name = WarehouseManager:checkAircraftInStock(from_zone.airbase_name, ai_task_type)
