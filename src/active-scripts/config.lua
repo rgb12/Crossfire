@@ -1315,6 +1315,97 @@ Config = {
         },
     },
 
+    -- (table) Special forces teams: a troop-carrying helicopter (see ctld
+    -- aircraft limits) loads a team in a friendly supply zone, puts it down near an
+    -- enemy zone to watch it, then extracts it and delivers it to a friendly zone.
+    -- A team that watched long enough reveals the zone on the F10 map.
+    -- Commands are in Logistics > Special Forces.
+    special_forces = {
+        -- (bool) master switch for special forces teams
+        enabled = true,
+        -- (bool) which coalitions have special forces teams
+        blue = true,
+        red = true,
+        -- (int) supplies taken from the loading zone for each team
+        req_supplies = 100,
+        -- (int) soldiers per team, also the free troop seats needed to load one
+        team_size = 2,
+        -- (int) teams in the field per coalition at once
+        max_teams = 2,
+        -- (int) (meters) max distance from the edge of an enemy zone a team may be
+        -- put down at (teams are put down outside zones)
+        insert_range = 5000,
+        -- (int) (meters) the helicopter must land this close to a team to pick it up
+        pickup_range = 300,
+        -- (int) (seconds) a team cannot be picked up sooner than this after it is put
+        -- down (unless a patrol is after it), and earns no XP if it stayed less
+        min_field_time = 5*60,
+        -- (int) (seconds) how long a team must watch before its report is worth anything
+        observe_time = 20*60,
+        -- (int) (seconds) a team not picked up after this long walks out on its own
+        -- (no report, frees its slot). 0 = never
+        max_field_time = 90*60,
+        -- (int) (seconds) a team walks out this long after its zone left enemy hands. 0 = never
+        zone_lost_time = 10*60,
+        -- (int) (seconds) how long a delivered report stays marked on the F10 map
+        -- (the zone itself stays discovered)
+        intel_duration = 6*60*60,
+        -- (int) (seconds) how long a target marked by a team stays on the F10 map
+        mark_duration = 15*60,
+        -- (int) (meters) max distance from the requesting aircraft to the team for
+        -- mark, lase and sabotage requests
+        task_range = 30000,
+        -- (int) (seconds) between two marks or lasings by the same team
+        task_cooldown = 120,
+        -- (int) (seconds) how long a team lases its target
+        lase_duration = 5*60,
+        -- (int) laser code used by teams
+        laser_code = 1688,
+        -- (number) chance per minute that a team is found:
+        -- risk_base + risk_per_minute x minutes in the field, plus risk_sabotage once
+        -- it has sabotaged. Destroying the patrol restarts the minutes count.
+        risk_base = 0.005,
+        risk_per_minute = 0.001,
+        risk_sabotage = 0.15,
+        -- (int) vehicles in the enemy patrol sent after a found team
+        patrol_size = 2,
+        -- (number) (m/s) patrol speed
+        patrol_speed = 8,
+        -- (int) (meters) the team is lost when the patrol gets this close
+        patrol_reach = 300,
+        -- (int) XP for the pilot who delivers a team with its report
+        xp_report = 400,
+        -- (int) XP for the pilot who delivers a team without a report (pulled out early,
+        -- after at least min_field_time)
+        xp_early = 100,
+        -- (int) (seconds) interval between two checks of the teams in the field
+        tick = 20,
+    },
+
+    -- (table) Rescue beacons: each downed pilot waiting for a CSAR operation
+    -- transmits a beacon; the CSAR briefing gives its frequencies.
+    rescue_beacons = {
+        -- (bool) master switch for rescue beacons
+        enabled = true,
+        -- (string) sound file of the mission played by the beacon
+        sound = "l10n/DEFAULT/radio_beep.ogg",
+        -- (int) (watts) transmitter power
+        power = 1000,
+        -- (number) (MHz) also transmit on this AM frequency, e.g. 121.5 for guard.
+        -- 0 = off (guard is heard in many cockpits all the time)
+        guard_mhz = 0,
+        -- (int) (seconds) a beacon goes off after this long, rescued or not. 0 = only at the rescue
+        ttl = 30*60,
+        -- (int) beacons on at once, the newest are kept. 0 = no limit
+        max = 4,
+        -- (table<number>) (kHz) ADF frequencies, used in turn
+        adf_khz = { 430, 460, 490, 520, 550, 580, 610, 640, 670, 700 },
+        -- (table<number>) (MHz) FM frequencies, used in turn
+        fm_mhz = { 30.5, 31.5, 32.5, 33.5, 34.5, 35.5, 36.5, 37.5, 38.5, 39.5 },
+        -- (int) (seconds) interval between two beacon updates
+        tick = 30,
+    },
+
     -- (int) (meters)
     capture_helicopter_max_range = 150*1000 ,
 
