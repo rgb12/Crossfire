@@ -262,6 +262,14 @@ do
             return departure and departure.zone and departure.zone.point or nil
         end
 
+        -- CONVOY ESCORT: the convoy lead once spawned, the departure zone before that.
+        if operation.type == OperationTypes.HELO_ESCORT then
+            local lead = self:getEscortedLead(operation)
+            if lead then return lead:getPoint() end
+            local source = operation.convoy_source_name and ZoneHandler.getFromName(operation.convoy_source_name)
+            return source and source.zone and source.zone.point or nil
+        end
+
         local zone_tgt = ZoneHandler.getFromName(operation.target_zone_name)
         if not zone_tgt or not zone_tgt.zone or not zone_tgt.zone.point then
             return nil
@@ -403,6 +411,17 @@ do
                 activeOpHeader(active_mission),
                 self:formatEscortBriefing(active_mission),
                 briefRow("SITUATION", self:formatEscortStatus(active_mission, unit)),
+                formatObjectives(active_mission))
+            trigger.action.outTextForUnit(unit_id, outtxt, 60)
+            trigger.action.outSoundForUnit(unit_id, "radio_txrx.ogg")
+            return
+        end
+
+        if active_mission.type == OperationTypes.HELO_ESCORT then
+            local outtxt = string.format("%s\n\n%s\n\n%s\n\n%s",
+                activeOpHeader(active_mission),
+                self:formatConvoyEscortBriefing(active_mission),
+                self:formatConvoyEscortStatus(active_mission, unit),
                 formatObjectives(active_mission))
             trigger.action.outTextForUnit(unit_id, outtxt, 60)
             trigger.action.outSoundForUnit(unit_id, "radio_txrx.ogg")
@@ -831,8 +850,10 @@ do
             -- If this zone is now Active (taken by a player), remove it from Available.
             if self:isZoneActive(op.target_zone_name) then
                 remove_op = true
-            elseif op.type ~= OperationTypes.CSAR and op.type ~= OperationTypes.ESCORT then
+            elseif op.type ~= OperationTypes.CSAR and op.type ~= OperationTypes.ESCORT
+            and op.type ~= OperationTypes.HELO_ESCORT then
                 -- ESCORT offers follow the dispatcher queue instead (syncEscortOperations)
+                -- CONVOY ESCORT offers are checked by generateConvoyEscortOperations
                 local zone = ZoneHandler.getFromName(op.target_zone_name)
                 if not zone then
                     remove_op = true
@@ -997,6 +1018,9 @@ do
                 end
             end
         end
+
+        -- CONVOY ESCORT for helicopters between two friendly zones
+        self:generateConvoyEscortOperations(discovered_zones_set)
 
         -- CSAR operations for downed pilots
         if #self.downed_pilots > 0 then
@@ -2541,7 +2565,7 @@ do
         local ordered_ops = {}
         for _, op in ipairs(self.available_operations) do
             local point
-            if op.type == OperationTypes.ESCORT then
+            if op.type == OperationTypes.ESCORT or op.type == OperationTypes.HELO_ESCORT then
                 point = self:getOperationTargetPoint(op)
             else
                 local zone = ZoneHandler.getFromName(op.target_zone_name)
@@ -2580,6 +2604,11 @@ do
             end
             -- If no filter exists for this operation type, all aircraft are allowed (is_allowed remains true)
 
+            -- Convoy escort stays helicopter only, even with an older config lacking its filter
+            if op.type == OperationTypes.HELO_ESCORT and not unit:hasAttribute("Helicopters") then
+                is_allowed = false
+            end
+
             if is_allowed then
                 table.insert(unit_supported_operations, op)
             end
@@ -2615,6 +2644,8 @@ do
                         tgt_zone = "Undiscovered Location"
                     elseif op.type == OperationTypes.CSAR then
                         tgt_zone = "Emergency Rescue"
+                    elseif op.type == OperationTypes.HELO_ESCORT then
+                        tgt_zone = string.format("%s to %s", op.convoy_source_name or "?", op.convoy_destination_name or "?")
                     end
                     outtext = outtext .. string.format("\n\n %s - %s", op.type, tgt_zone)
                     for _, obj in ipairs(op.objectives) do
@@ -2979,6 +3010,21 @@ do
             return
         end
 
+        if accepted_mission.type == OperationTypes.HELO_ESCORT then
+            local desc = unit:getDesc()
+            if not (desc and desc.category == Unit.Category.HELICOPTER) then
+                trigger.action.outTextForUnit(unit_id, "Convoy escort requires a helicopter.", 10)
+                trigger.action.outSoundForUnit(unit_id, "radio_txrx.ogg")
+                return
+            end
+            if not self:isConvoyEscortOfferValid(accepted_mission) then
+                trigger.action.outTextForUnit(unit_id, "Operation Aborted: the convoy route is no longer available.", 10)
+                trigger.action.outSoundForUnit(unit_id, "radio_txrx.ogg")
+                table.remove(self.available_operations, mission_index)
+                return
+            end
+        end
+
         if accepted_mission.type == OperationTypes.STRATEGIC_AIRLIFT then
             if not ctld or not ctld.getAircraftLimit then
                 trigger.action.outTextForUnit(unit_id, "Strategic Airlift unavailable: CTLD is not initialized.", 10)
@@ -3018,8 +3064,8 @@ do
 
         -- For CSAR operations, handle differently
         local zone_tgt = nil
-        if accepted_mission.type == OperationTypes.ESCORT then
-            -- No target zone: the escorted flight is the objective
+        if accepted_mission.type == OperationTypes.ESCORT or accepted_mission.type == OperationTypes.HELO_ESCORT then
+            -- No target zone: the escorted flight / convoy is the objective
         elseif accepted_mission.type == OperationTypes.CSAR then
             -- CSAR doesn't need a zone, it uses pilot_position
             if not accepted_mission.pilot_position then
@@ -3107,6 +3153,12 @@ do
             if not self:isOperationActive(accepted_mission) then return end
         end
 
+        if accepted_mission.type == OperationTypes.HELO_ESCORT then
+            self:activateConvoyEscort(accepted_mission)
+            -- activateConvoyEscort fails the op when the convoy could not be spawned
+            if not self:isOperationActive(accepted_mission) then return end
+        end
+
         local outtxt = string.format("\n%s Operation %s Initiated", accepted_mission.type, accepted_mission.operation_name)
 
         if accepted_mission.type == OperationTypes.ESCORT then
@@ -3121,6 +3173,18 @@ do
                     mist.tostringLL(lat, lon, 4), mist.tostringLL(lat, lon, 4, true), mist.tostringMGRS(mgrs, 4))
             end
             outtxt = outtxt .. "\n\nBearing, range and altitude to the escorted lead are transmitted once it has launched."
+        elseif accepted_mission.type == OperationTypes.HELO_ESCORT then
+            outtxt = outtxt .. "\n\n" .. self:formatConvoyEscortBriefing(accepted_mission)
+            local meet_point = self:getOperationTargetPoint(accepted_mission)
+            if meet_point then
+                local lat, lon = coord.LOtoLL(meet_point)
+                local mgrs = coord.LLtoMGRS(lat, lon)
+                outtxt = outtxt .. string.format("\n\nConvoy position\n%s\n%s\nMGRS: %s",
+                    mist.tostringLL(lat, lon, 4), mist.tostringLL(lat, lon, 4, true), mist.tostringMGRS(mgrs, 4))
+            end
+            local cfg = Config.operations.helo_escort or {}
+            outtxt = outtxt .. string.format("\n\nThe convoy departs once you are within %.1f km of it. Expect ambushes along the road.",
+                (cfg.departure_radius or 3000) / 1000)
         -- Handle CSAR-specific activation
         elseif accepted_mission.type == OperationTypes.CSAR then
             -- Spawn smoke at pilot location
@@ -3366,5 +3430,594 @@ do
         self.available_operations = {}
         self.last_generation_time = 0
         self:generateOperations()
+    end
+
+    ---------------------------------------------------------------------------
+    -- CONVOY ESCORT (helicopters): a friendly ground convoy drives by road from a
+    -- logistics zone or airbase to a friendly zone near the frontline; enemy
+    -- ambush groups spawn along the route once the convoy gets close to them.
+    ---------------------------------------------------------------------------
+
+    local CONVOY_ESCORT_TARGET = "Convoy Escort"
+    local CONVOY_ESCORT_TICK = 10 -- (seconds) convoy / ambush check interval
+    local CONVOY_ROUTE_SAMPLE = 500 -- (meters) spacing of the stored road route points
+    local CONVOY_MAX_PATH_SEARCHES = 3 -- road path searches per generation pass
+
+    local DEFAULT_AMBUSH_COMPOSITION = {
+        { role = "INFANTRY_AT", count = 2 },
+        { role = "INFANTRY", count = 2 },
+        { role = "APC", count = 1 },
+    }
+
+    ---@return table
+    local function heloEscortConfig()
+        return (Config.operations and Config.operations.helo_escort) or {}
+    end
+
+    ---@param zone ZoneHandler
+    ---@return boolean
+    local function isConvoySourceZone(zone)
+        return (zone.zone_type == ZoneTypes.LOGISTICS or zone.zone_type == ZoneTypes.AIRBASE)
+            and not zone.lha_source
+    end
+
+    ---@param a table vec2
+    ---@param b table vec2
+    ---@return number
+    local function dist2D(a, b)
+        local dx, dy = a.x - b.x, a.y - b.y
+        return math.sqrt(dx * dx + dy * dy)
+    end
+
+    ---Road route between two zone centres, sampled every CONVOY_ROUTE_SAMPLE meters.
+    ---@param from_point vec3
+    ---@param to_point vec3
+    ---@return table[]|nil route vec2 points, number road_length meters
+    function OperationManager:findConvoyRoadRoute(from_point, to_point)
+        local sx, sy = land.getClosestPointOnRoads('roads', from_point.x, from_point.z)
+        local ex, ey = land.getClosestPointOnRoads('roads', to_point.x, to_point.z)
+        if not (sx and sy and ex and ey) then return nil, 0 end
+
+        local ok, path = pcall(land.findPathOnRoads, 'roads', sx, sy, ex, ey)
+        if not ok or type(path) ~= "table" or #path < 2 then return nil, 0 end
+
+        local route = { { x = path[1].x, y = path[1].y } }
+        local length, since_last = 0, 0
+        for i = 2, #path do
+            local seg = dist2D(path[i], path[i - 1])
+            length = length + seg
+            since_last = since_last + seg
+            if since_last >= CONVOY_ROUTE_SAMPLE or i == #path then
+                route[#route + 1] = { x = path[i].x, y = path[i].y }
+                since_last = 0
+            end
+        end
+        return route, length
+    end
+
+    ---@param op Operation
+    ---@return boolean
+    function OperationManager:isConvoyEscortOfferValid(op)
+        local source = ZoneHandler.getFromName(op.convoy_source_name)
+        local destination = ZoneHandler.getFromName(op.convoy_destination_name)
+        return source ~= nil and destination ~= nil
+            and source.side == self.side and destination.side == self.side
+            and (destination.level or 1) < 4
+    end
+
+    ---@param source ZoneHandler
+    ---@param destination ZoneHandler
+    ---@param route table[]
+    ---@param road_length number
+    ---@return Operation
+    function OperationManager:createConvoyEscortOperation(source, destination, route, road_length)
+        local cfg = heloEscortConfig()
+        local ratio = cfg.min_survival_ratio or 0.5
+        ---@type Operation
+        local op = {
+            type = OperationTypes.HELO_ESCORT,
+            code = self:createOperationCode(),
+            status = OperationStatus.AVAILABLE,
+            xp_reward = math.random(cfg.min_xp or 12, cfg.max_xp or 16) * 100,
+            target_zone_name = CONVOY_ESCORT_TARGET,
+            operation_name = operations_name[math.random(#operations_name)],
+            is_joint_op = true,
+            joint_op_leader_id = nil,
+            joint_op_leader_name = nil,
+            joint_op_members = {},
+            joint_op_join_code = nil,
+            convoy_source_name = source.name,
+            convoy_destination_name = destination.name,
+            convoy_route = route,
+            convoy_road_length = road_length,
+            objectives = {
+                {
+                    description = string.format("Escort the ground convoy from %s to %s (%d km by road). At least %d%% of its vehicles must arrive.",
+                        source.name, destination.name, math.floor(road_length / 1000 + 0.5), math.floor(ratio * 100 + 0.5)),
+                    completed = false,
+                    -- Arrival is detected by the convoy tracker (convoyEscortTick)
+                    check = function(_, _, o)
+                        return o.convoy_arrived == true
+                    end
+                }
+            }
+        }
+        return op
+    end
+
+    ---Offers one convoy escort at a time: friendly logistics zone / airbase to a
+    ---friendly zone near the frontline that is below tier 4.
+    ---@param discovered_set table<string, boolean>
+    function OperationManager:generateConvoyEscortOperations(discovered_set)
+        local offered = false
+        for i = #self.available_operations, 1, -1 do
+            local op = self.available_operations[i]
+            if op.type == OperationTypes.HELO_ESCORT then
+                if self:isConvoyEscortOfferValid(op) then
+                    offered = true
+                else
+                    table.remove(self.available_operations, i)
+                end
+            end
+        end
+
+        local cfg = heloEscortConfig()
+        if offered or cfg.enabled == false or not EraSystem.isHelicopterEraCapable() then return end
+
+        local busy = {}
+        local active_count = 0
+        for _, op in ipairs(self.active_operations) do
+            if op.type == OperationTypes.HELO_ESCORT then
+                active_count = active_count + 1
+                busy[op.convoy_destination_name or ""] = true
+            end
+        end
+        if active_count >= (cfg.max_active or 2) then return end
+
+        local min_road = cfg.min_road_distance or 10000
+        local max_road = cfg.max_road_distance or 40000
+        local max_front = cfg.max_distance_to_frontline or 60000
+
+        local sources, destinations, front_dist = {}, {}, {}
+        for _, zone in ipairs(zones) do
+            if zone.side == self.side and discovered_set[zone.name] and zone.zone and zone.zone.point then
+                if isConvoySourceZone(zone) then
+                    table.insert(sources, zone)
+                end
+                if (zone.level or 1) < 4 and not zone.lha_source and not busy[zone.name] then
+                    local front = Frontline.distanceToFrontline(zone.zone.point)
+                    if front <= max_front then
+                        front_dist[zone] = front
+                        table.insert(destinations, zone)
+                    end
+                end
+            end
+        end
+        if #sources == 0 or #destinations == 0 then return end
+
+        -- Zones closest to the fighting first
+        table.sort(destinations, function(a, b) return front_dist[a] < front_dist[b] end)
+
+        local searches = 0
+        for _, destination in ipairs(destinations) do
+            local candidates = {}
+            for _, source in ipairs(sources) do
+                if source.name ~= destination.name then
+                    -- A road is never shorter than the straight line
+                    local straight = mist.utils.get2DDist(source.zone.point, destination.zone.point)
+                    if straight <= max_road then
+                        table.insert(candidates, { zone = source, dist = straight })
+                    end
+                end
+            end
+            table.sort(candidates, function(a, b) return a.dist < b.dist end)
+
+            for _, candidate in ipairs(candidates) do
+                if searches >= CONVOY_MAX_PATH_SEARCHES then return end
+                searches = searches + 1
+                local route, road_length = self:findConvoyRoadRoute(candidate.zone.zone.point, destination.zone.point)
+                if route and road_length >= min_road and road_length <= max_road then
+                    table.insert(self.available_operations,
+                        self:createConvoyEscortOperation(candidate.zone, destination, route, road_length))
+                    return
+                end
+            end
+        end
+    end
+
+    ---@param op Operation
+    ---@return string
+    function OperationManager:formatConvoyEscortBriefing(op)
+        local lines = {
+            briefRow("Route", string.format("%s to %s", op.convoy_source_name or "?", op.convoy_destination_name or "?")),
+            briefRow("Road", string.format("%d km", math.floor((op.convoy_road_length or 0) / 1000 + 0.5))),
+        }
+        if op.convoy_initial_count then
+            table.insert(lines, briefRow("Convoy", string.format("%d vehicles, %d must arrive",
+                op.convoy_initial_count, op.convoy_required_count or 1)))
+        end
+        return table.concat(lines, "\n")
+    end
+
+    ---@param op Operation
+    ---@return number alive, Unit|nil lead
+    local function countConvoyAlive(op)
+        local alive, lead = 0, nil
+        for _, unit_name in ipairs(op.escorted_unit_names or {}) do
+            local unit = Unit.getByName(unit_name)
+            if unit and unit:isExist() then
+                alive = alive + 1
+                lead = lead or unit
+            end
+        end
+        return alive, lead
+    end
+
+    ---Bearing / range to the convoy lead, vehicles left, distance to go, time left.
+    ---@param op Operation
+    ---@param unit Unit participant
+    ---@return string
+    function OperationManager:formatConvoyEscortStatus(op, unit)
+        local lines = { briefRow("SITUATION", self:formatEscortStatus(op, unit)) }
+        if not op.escorted_unit_names then
+            return lines[1]
+        end
+
+        local alive, lead = countConvoyAlive(op)
+        table.insert(lines, briefRow("Convoy", op.convoy_departed and "En route"
+            or string.format("Waiting for escort at %s", op.convoy_source_name or "?")))
+        table.insert(lines, briefRow("Vehicles", string.format("%d / %d (%d needed)",
+            alive, op.convoy_initial_count or alive, op.convoy_required_count or 1)))
+
+        local destination = ZoneHandler.getFromName(op.convoy_destination_name)
+        if lead and destination then
+            table.insert(lines, briefRow("Destination", string.format("%s %.1f km",
+                destination.name, mist.utils.get2DDist(lead:getPoint(), destination.zone.point) / 1000)))
+        end
+        if op.convoy_deadline then
+            table.insert(lines, briefRow("Time left", string.format("%d min",
+                math.max(0, math.floor((op.convoy_deadline - timer.getTime()) / 60)))))
+        end
+        return table.concat(lines, "\n")
+    end
+
+    ---Ambush positions spread along the road ahead of the convoy, off the road shoulder.
+    ---@param op Operation
+    ---@return table[]
+    function OperationManager:planConvoyAmbushes(op)
+        local cfg = heloEscortConfig()
+        local route = op.convoy_route or {}
+        local ambushes = {}
+        if #route < 3 then return ambushes end
+
+        local min_count = math.max(0, cfg.min_ambushes or 1)
+        local max_count = math.max(min_count, cfg.max_ambushes or 3)
+        local count = math.random(min_count, max_count)
+
+        for i = 1, count do
+            -- Between 25% and 85% of the route, one slice per ambush
+            local frac = 0.25 + 0.6 * (i - 0.5) / count + (math.random() - 0.5) * 0.1
+            local idx = math.min(#route - 1, math.max(2, math.floor(frac * #route + 0.5)))
+            local road = route[idx]
+            local prev, nxt = route[idx - 1], route[idx + 1]
+            local dir_x, dir_y = nxt.x - prev.x, nxt.y - prev.y
+            local len = math.sqrt(dir_x * dir_x + dir_y * dir_y)
+            if len < 1 then dir_x, dir_y, len = 1, 0, 1 end
+            -- Perpendicular to the road, random side
+            local side_sign = (math.random(0, 1) == 0) and -1 or 1
+            local offset = math.random(100, 180)
+            local point = {
+                x = road.x - dir_y / len * offset * side_sign,
+                y = road.y + dir_x / len * offset * side_sign,
+            }
+            local surface = land.getSurfaceType(point)
+            if surface == land.SurfaceType.WATER or surface == land.SurfaceType.SHALLOW_WATER then
+                point = { x = road.x, y = road.y }
+            end
+            table.insert(ambushes, { point = point, road = { x = road.x, y = road.y }, spawned = false })
+        end
+        return ambushes
+    end
+
+    ---Spawns one enemy ambush group facing the road and free to engage.
+    ---@param op Operation
+    ---@param ambush table
+    function OperationManager:spawnConvoyAmbush(op, ambush)
+        ambush.spawned = true
+        local cfg = heloEscortConfig()
+        local enemy_side = utils.getEnemyCoalition(self.side)
+        local pool = (Config.era_system.coalition_selector and Config.era_system.coalition_selector[enemy_side]) or {}
+
+        local unit_types = {}
+        local function addRole(role, count)
+            local candidates = {}
+            for _, country_id in ipairs(pool) do
+                for _, entry in ipairs(EraSystem.getGroundUnits({ role = role, country = country_id })) do
+                    candidates[#candidates + 1] = entry.type
+                end
+            end
+            if #candidates == 0 then return end
+            for _ = 1, (count or 1) do
+                unit_types[#unit_types + 1] = candidates[math.random(#candidates)]
+            end
+        end
+        for _, slot in ipairs(cfg.ambush_composition or DEFAULT_AMBUSH_COMPOSITION) do
+            if slot.role then addRole(slot.role, slot.count) end
+        end
+        if math.random(1, 100) <= (cfg.manpads_chance or 30) then
+            addRole("MANPADS", 1)
+        end
+        if #unit_types == 0 then
+            MissionLogger:error("[CONVOY ESCORT] no ambush unit type available for the enemy coalition")
+            return
+        end
+
+        ---@diagnostic disable-next-line: deprecated
+        local heading = math.atan2(ambush.road.y - ambush.point.y, ambush.road.x - ambush.point.x)
+        local group_name = string.format("Convoy Ambush %d-%d_%d", op.code or 0, #(op.convoy_ambush_groups or {}) + 1,
+            math.floor(timer.getTime()))
+        local units = {}
+        for i, unit_type in ipairs(unit_types) do
+            local a = math.random() * 2 * math.pi
+            local r = math.random(5, 40)
+            units[i] = {
+                ["type"] = unit_type,
+                ["name"] = group_name .. "_u" .. i,
+                ["unitId"] = mist.getNextUnitId(),
+                ["x"] = ambush.point.x + r * math.cos(a),
+                ["y"] = ambush.point.y + r * math.sin(a),
+                ["heading"] = heading,
+                ["skill"] = Config.ground_units_skill or "High",
+                ["playerCanDrive"] = false,
+            }
+        end
+        local group_table = {
+            ["name"] = group_name,
+            ["groupId"] = mist.getNextGroupId(),
+            ["task"] = "Ground Nothing",
+            ["hidden"] = false,
+            ["units"] = units,
+        }
+        local spawn_country = (enemy_side == coalition.side.BLUE) and country.id.CJTF_BLUE or country.id.CJTF_RED
+        local group = coalition.addGroup(spawn_country, Group.Category.GROUND, group_table)
+        if not group then
+            MissionLogger:error("[CONVOY ESCORT] ambush spawn failed: " .. group_name)
+            return
+        end
+        op.convoy_ambush_groups = op.convoy_ambush_groups or {}
+        table.insert(op.convoy_ambush_groups, group_name)
+
+        local ctrl = group:getController()
+        if ctrl then
+            ctrl:setOption(AI.Option.Ground.id.ROE, AI.Option.Ground.val.ROE.OPEN_FIRE)
+            ctrl:setOption(AI.Option.Ground.id.ALARM_STATE, AI.Option.Ground.val.ALARM_STATE.RED)
+        end
+        MissionLogger:info(string.format("[CONVOY ESCORT] %s ambush spawned (%d units)", op.operation_name, #units))
+    end
+
+    ---Keeps the convoy at its departure point until an escort shows up.
+    ---@param group Group
+    local function holdConvoy(group)
+        local pos = mist.getLeadPos(group)
+        local ctrl = group:getController()
+        if not pos or not ctrl then return end
+        ctrl:setTask({ id = 'Mission', params = { route = { points = {
+            { type = AI.Task.WaypointType.TURNING_POINT, x = pos.x, y = pos.z, speed = 0, action = AI.Task.VehicleFormation.OFF_ROAD },
+        } } } })
+    end
+
+    ---Accepting a convoy escort: spawn the convoy at its departure zone and track it.
+    ---@param op Operation
+    function OperationManager:activateConvoyEscort(op)
+        local cfg = heloEscortConfig()
+        local source = ZoneHandler.getFromName(op.convoy_source_name)
+        local side_assets = (self.side == coalition.side.BLUE) and GroupData.COMMON_ASSETS.BLUE or GroupData.COMMON_ASSETS.RED
+        local template_name = side_assets and EraSystem.resolveTaskTemplateName(side_assets[cfg.convoy_template or "attack_convoy"])
+        if not source or not template_name then
+            self:failConvoyEscortOperation(op, "no convoy available")
+            return
+        end
+
+        local spawned = mist.cloneInZone(template_name, source.zone.name)
+        if not spawned or not spawned.name then
+            self:failConvoyEscortOperation(op, "the convoy could not be formed")
+            return
+        end
+        op.convoy_group_name = spawned.name
+        op.convoy_spawn_time = timer.getTime()
+        op.convoy_ambushes = self:planConvoyAmbushes(op)
+        op.convoy_ambush_groups = {}
+        MissionLogger:info(string.format("[CONVOY ESCORT] %s convoy %s from %s to %s, %d ambushes planned",
+            op.operation_name, spawned.name, op.convoy_source_name, op.convoy_destination_name, #op.convoy_ambushes))
+
+        timer.scheduleFunction(function(_, time)
+            if MISSION_ENDED == true then return nil end
+            if not self:convoyEscortTick(op) then return nil end
+            return time + CONVOY_ESCORT_TICK
+        end, nil, timer.getTime() + 5)
+    end
+
+    ---Removes the convoy and its ambush groups after a short delay.
+    ---@param op Operation
+    ---@param delay number|nil seconds
+    function OperationManager:cleanupConvoyEscort(op, delay)
+        if op.convoy_cleaned then return end
+        op.convoy_cleaned = true
+        local group_names = { op.convoy_group_name }
+        for _, group_name in ipairs(op.convoy_ambush_groups or {}) do
+            table.insert(group_names, group_name)
+        end
+        timer.scheduleFunction(function()
+            for _, group_name in ipairs(group_names) do
+                local group = group_name and Group.getByName(group_name)
+                if group and group:isExist() then group:destroy() end
+            end
+        end, nil, timer.getTime() + (delay or 30))
+    end
+
+    ---@param op Operation
+    ---@param reason string
+    function OperationManager:failConvoyEscortOperation(op, reason)
+        if self:isOperationActive(op) then
+            op.status = OperationStatus.FAILED
+            self:announceOperationResult(op, false, reason)
+            self:forEachParticipant(op, function(unit_id)
+                trigger.action.outSoundForUnit(unit_id, "chatter3.ogg")
+            end)
+            self:removeOperationMarker(op)
+            for i = #self.active_operations, 1, -1 do
+                if self.active_operations[i] == op then
+                    table.remove(self.active_operations, i)
+                end
+            end
+        end
+        self:cleanupConvoyEscort(op)
+        MissionLogger:info(string.format("[CONVOY ESCORT] %s failed: %s", op.operation_name or "?", reason))
+    end
+
+    ---Convoy arrived with enough vehicles: one tier for the destination, or supplies
+    ---when it is already at tier 4 (same effect as a reinforcement convoy).
+    ---@param op Operation
+    ---@param destination ZoneHandler
+    function OperationManager:onConvoyEscortArrived(op, destination)
+        if (destination.level or 1) < 4 then
+            destination.level = (destination.level or 1) + 1
+            UnitHandler.updateZoneUnits(destination)
+            destination:drawF10()
+            trigger.action.outTextForCoalition(self.side, string.format("SITREP: Escorted convoy reached %s, the sector has reached operational tier %d/4",
+                destination.name, destination.level), 10)
+        else
+            local supplies = Config.operations.upgrade_required_supplies or 300
+            local cap = (Config.supplies.supplies_cap and Config.supplies.supplies_cap[destination.level or 1]) or supplies
+            destination.local_supplies = math.min((destination.local_supplies or 0) + supplies, cap)
+            destination:drawF10()
+            trigger.action.outTextForCoalition(self.side, string.format("SITREP: Escorted convoy delivered %d supplies to %s",
+                supplies, destination.name), 10)
+        end
+        trigger.action.outSoundForCoalition(self.side, "radio_beep3.ogg")
+        MissionLogger:info(string.format("[CONVOY ESCORT] %s convoy arrived at %s", op.operation_name, destination.name))
+    end
+
+    ---One check of a running convoy escort. Returns false once the tracker can stop.
+    ---@param op Operation
+    ---@return boolean keep_running
+    function OperationManager:convoyEscortTick(op)
+        -- Cancelled, leader lost / left, completed: remove what was spawned
+        if not self:isOperationActive(op) then
+            self:cleanupConvoyEscort(op)
+            return false
+        end
+
+        local cfg = heloEscortConfig()
+        local now = timer.getTime()
+
+        if not op.escorted_unit_names then
+            local group = Group.getByName(op.convoy_group_name)
+            local units = group and group:isExist() and group:getUnits() or {}
+            local max_vehicles = cfg.max_convoy_vehicles or 6
+            op.escorted_unit_names = {}
+            for i, unit in ipairs(units) do
+                if max_vehicles > 0 and i > max_vehicles then
+                    unit:destroy()
+                else
+                    table.insert(op.escorted_unit_names, unit:getName())
+                end
+            end
+            op.convoy_initial_count = #op.escorted_unit_names
+            op.convoy_required_count = math.max(1, math.ceil(op.convoy_initial_count * (cfg.min_survival_ratio or 0.5)))
+            if op.convoy_initial_count == 0 then
+                self:failConvoyEscortOperation(op, "the convoy could not be formed")
+                return false
+            end
+            holdConvoy(group)
+        end
+
+        local alive, lead = countConvoyAlive(op)
+        if alive < (op.convoy_required_count or 1) or not lead then
+            self:failConvoyEscortOperation(op, string.format("convoy destroyed (%d of %d vehicles left)", alive, op.convoy_initial_count or 0))
+            return false
+        end
+
+        local destination = ZoneHandler.getFromName(op.convoy_destination_name)
+        if not destination or destination.side ~= self.side then
+            self:failConvoyEscortOperation(op, "convoy destination lost")
+            return false
+        end
+
+        local lead_pos = lead:getPoint()
+        local closest_escort = math.huge
+        self:forEachParticipant(op, function(_, unit)
+            closest_escort = math.min(closest_escort, mist.utils.get2DDist(unit:getPoint(), lead_pos))
+        end)
+
+        if not op.convoy_departed then
+            if closest_escort <= (cfg.departure_radius or 3000) then
+                op.convoy_departed = true
+                op.convoy_stuck_since = nil
+                op.convoy_deadline = now + (op.convoy_road_length or 0) / 1000 * (cfg.seconds_per_km or 150) + (cfg.extra_time or 600)
+                TaskManager:ConvoyToPoint(lead:getGroup(), destination.zone.point)
+                self:notifyParticipants(op, string.format("%s: escort on station, the convoy is rolling out to %s.",
+                    op.operation_name, destination.name), 15, "radio_txrx.ogg")
+            elseif now - (op.convoy_spawn_time or now) > (cfg.max_wait_time or 900) then
+                self:failConvoyEscortOperation(op, "no escort joined the convoy")
+                return false
+            end
+        else
+            if destination:isPointInsideZone(lead_pos) then
+                op.convoy_arrived = true
+                self:onConvoyEscortArrived(op, destination)
+                -- Rewards are handed out by the regular objective check
+                self:checkObjectives()
+                if self:isOperationActive(op) then
+                    -- No participant left to reward
+                    op.status = OperationStatus.COMPLETED
+                    self:removeOperationMarker(op)
+                    for i = #self.active_operations, 1, -1 do
+                        if self.active_operations[i] == op then table.remove(self.active_operations, i) end
+                    end
+                end
+                self:cleanupConvoyEscort(op)
+                return false
+            end
+
+            if op.convoy_deadline and now > op.convoy_deadline then
+                self:failConvoyEscortOperation(op, "convoy time limit expired")
+                return false
+            end
+
+            if UnitHandler.checkConvoyMoving(lead:getGroup()) then
+                op.convoy_stuck_since = nil
+            elseif not op.convoy_stuck_since then
+                op.convoy_stuck_since = now
+            elseif now - op.convoy_stuck_since > (cfg.stuck_timeout or 300) then
+                self:failConvoyEscortOperation(op, "convoy stuck en route")
+                return false
+            end
+
+            if closest_escort <= (cfg.max_escort_distance or 10000) then
+                op.convoy_escort_away_since = nil
+            elseif not op.convoy_escort_away_since then
+                op.convoy_escort_away_since = now
+                self:notifyParticipants(op, string.format("%s: you are too far from the convoy, return to it.", op.operation_name), 10, "radio_txrx.ogg")
+            elseif now - op.convoy_escort_away_since > (cfg.escort_distance_grace or 120) then
+                self:failConvoyEscortOperation(op, "escort left the convoy")
+                return false
+            end
+
+            local lead_2d = { x = lead_pos.x, y = lead_pos.z }
+            for _, ambush in ipairs(op.convoy_ambushes or {}) do
+                if not ambush.spawned and dist2D(lead_2d, ambush.point) <= (cfg.ambush_trigger_distance or 3000) then
+                    self:spawnConvoyAmbush(op, ambush)
+                end
+            end
+        end
+
+        if now - (op.convoy_last_status or -math.huge) >= (cfg.status_interval or 30) then
+            op.convoy_last_status = now
+            self:forEachParticipant(op, function(unit_id, unit)
+                trigger.action.outTextForUnit(unit_id, op.operation_name .. "\n" .. self:formatConvoyEscortStatus(op, unit), 10)
+            end)
+        end
+        return true
     end
 end
