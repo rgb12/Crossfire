@@ -1668,6 +1668,14 @@ do
             },
         }
 
+        -- AI escort for vulnerable aircraft types (AIEscort.lua)
+        if AIEscort and AIEscort.taskingMenuItem then
+            local escort_item = AIEscort.taskingMenuItem(unit)
+            if escort_item then
+                table.insert(main_tasking_list, escort_item)
+            end
+        end
+
         local era_tasking_list = {}
         for _, item in ipairs(main_tasking_list) do
             if not item.task_type or EraSystem.isTaskTypeAllowed(item.task_type) then

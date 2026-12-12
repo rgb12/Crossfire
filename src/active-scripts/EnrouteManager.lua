@@ -15,6 +15,8 @@
 ---@field landed_candidate_since number|nil timestamp when landing conditions started
 ---@field has_been_airborne boolean|nil true after the aircraft has lifted off at least once
 ---@field tracked_since number|nil timestamp when fixed-wing landing tracking began
+---@field aircraft_type string|nil airframe type, when it is not the task's template (refunded on save)
+---@field aircraft_count number|nil airframes the group took from the warehouse (refunded on save, default 1)
 
 ---@class EnrouteManager
 ---@field enroutes EnrouteObj[]
@@ -315,6 +317,7 @@ do
         [AITaskTypes.STRIKE]    = true,
         [AITaskTypes.AWACS]     = true,
         [AITaskTypes.RECON]     = true,
+        [AITaskTypes.AI_ESCORT] = true,
     }
 
     function EnrouteManager:checkAiFixedWingLandings()

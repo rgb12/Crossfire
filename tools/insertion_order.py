@@ -27,6 +27,7 @@ INSERTION_ORDER = [
     ("--**TASK MANAGER**--", "TaskManager", ACTIVE_DIR),
     ("--**THEATRE MANAGER**--", "TheatreManager", ACTIVE_DIR),
     ("--**OPERATION MANAGER**--", "OperationManager", ACTIVE_DIR),
+    ("--**AI ESCORT**--", "AIEscort", ACTIVE_DIR),
     ("--**EXPERIENCE MANAGER**--", "ExperienceManager", ACTIVE_DIR),
     ("--**FRONTLINE**--", "Frontline", ACTIVE_DIR),
     ("--**EWRS**--", "EWRS", ACTIVE_DIR),
