@@ -469,12 +469,8 @@ do
         trigger.action.outSoundForUnit(unit_id, "radio_txrx.ogg")
     end
 
-    -- Runway bombing --------------------------------------------------------------
-    -- A bomb puts a runway out of action when it is released over it (low-level pass)
-    -- or when it lands on it (guided or lofted bombs released from a distance, #202).
-    -- Bombs released near a working runway are followed until they reach the ground.
-
-    -- Both coalitions' managers receive the same event: handle each bomb once.
+    -- Bombs released near a working runway are followed until they reach the ground
+    -- handle each bomb once using weak keys
     local handled_bombs = setmetatable({}, { __mode = "k" })
 
     ---@param point table vec3
@@ -512,7 +508,7 @@ do
     ---@param point table vec3
     ---@param range number meters
     ---@return boolean
-    local function isWorkingRunwayWithin(point, range)
+    local function isOperationalRunwayWithin(point, range)
         for _, zone in ipairs(zones) do
             if zone.zone_type == ZoneTypes.AIRBASE and zone.airbase_name and not zone:isRunwayDisabled()
             and mist.utils.get2DDist(point, zone.zone.point) <= range then
@@ -539,9 +535,6 @@ do
         MissionLogger:info("Runway disabled at " .. zone.name)
     end
 
-    --- Follow a bomb until it is gone, then test where it came down. Samples get
-    --- closer together as the bomb nears the ground, and the last sample is
-    --- projected to the ground along its velocity.
     ---@param weapon Weapon
     ---@param attacker_side coalition.side|nil
     local function followBombToImpact(weapon, attacker_side)
@@ -562,6 +555,7 @@ do
                 return now + next_in
             end
 
+            -- weapon does not exist, it exploded, hit, or miss
             if not last_point then return end
             local impact = last_point
             local descent = -(last_vel.y or 0)
@@ -610,8 +604,8 @@ do
         end
 
         -- Released from a distance: count it where it lands
-        local range = Config.operations.runway_bomb_tracking_range or 50 * 1000
-        if isWorkingRunwayWithin(release_point, range) then
+        local range = Config.operations.runway_bomb_tracking_range or (50 * 1000)
+        if isOperationalRunwayWithin(release_point, range) then
             followBombToImpact(weapon, attacker_side)
         end
     end
@@ -1922,7 +1916,7 @@ do
             joint_op_join_code = nil,
             objectives = {
                 {
-                    description = "Put bombs on the runway at " .. target_zone.name .. " to render it inoperable: release over the runway in a low-level high-speed pass, or hit it with guided bombs",
+                    description = "Render the runway at " .. target_zone.name .. " inoperable: release over the runway in a low-level high-speed pass, or hit it with guided bombs",
                     completed = false,
                     check = function()
                         local zone = ZoneHandler.getFromName(target_zone.name)
