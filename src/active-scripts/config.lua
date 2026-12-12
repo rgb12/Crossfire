@@ -1337,8 +1337,16 @@ Config = {
         insert_range = 5000,
         -- (int) (meters) the helicopter must land this close to a team to pick it up
         pickup_range = 300,
+        -- (int) (seconds) a team cannot be picked up sooner than this after it is put
+        -- down (unless a patrol is after it), and earns no XP if it stayed less
+        min_field_time = 5*60,
         -- (int) (seconds) how long a team must watch before its report is worth anything
         observe_time = 20*60,
+        -- (int) (seconds) a team not picked up after this long walks out on its own
+        -- (no report, frees its slot). 0 = never
+        max_field_time = 90*60,
+        -- (int) (seconds) a team walks out this long after its zone left enemy hands. 0 = never
+        zone_lost_time = 10*60,
         -- (int) (seconds) how long a delivered report stays marked on the F10 map
         -- (the zone itself stays discovered)
         intel_duration = 6*60*60,
@@ -1367,7 +1375,8 @@ Config = {
         patrol_reach = 300,
         -- (int) XP for the pilot who delivers a team with its report
         xp_report = 400,
-        -- (int) XP for the pilot who delivers a team without a report (pulled out early)
+        -- (int) XP for the pilot who delivers a team without a report (pulled out early,
+        -- after at least min_field_time)
         xp_early = 100,
         -- (int) (seconds) interval between two checks of the teams in the field
         tick = 20,

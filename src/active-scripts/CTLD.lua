@@ -1015,7 +1015,8 @@ function ctld.load(part, unit)
         elseif part.type == ctld.AssetTypes.TROOPS then
             -- Each troop part consumes its troop_slots (squads consume several;
             -- regular troops default to 1).
-            local current_troops = 0
+            -- A special forces team aboard takes seats too.
+            local current_troops = SpecialForces and SpecialForces.seatsUsed(unit) or 0
             for _, p in ipairs(user.parts) do
                 if p.type == ctld.AssetTypes.TROOPS then
                     current_troops = current_troops + (p.troop_slots or 1)

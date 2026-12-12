@@ -14,7 +14,9 @@
     A team that watched for `observe_time` and is delivered alive brings back a
     report: the zone becomes discovered for its side (stats.*_discovered_zones)
     and every group and structure of the zone is marked on the F10 map for
-    `intel_duration`. Extracted early, it brings nothing but a small XP reward.
+    `intel_duration`. Extracted early, it brings nothing but a small XP reward,
+    and only if it stayed at least `min_field_time` (a team cannot be picked up
+    before then unless a patrol is hunting it).
 
     While in the field a team can, on request from any friendly aircraft within
     `task_range`: mark the zone's most valuable target with smoke and a map mark,
@@ -26,7 +28,9 @@
     likelier. A found team is hunted by a small enemy patrol that drives out of
     the zone. Destroy the patrol or extract the team: when the patrol gets within
     `patrol_reach` the team is lost. The patrol is removed when the team leaves
-    the field or the zone changes hands.
+    the field or the zone changes hands. A team left in the field walks out on
+    its own (no report) after `max_field_time`, or `zone_lost_time` after its
+    zone left enemy hands, so an abandoned team does not hold a slot for good.
 
     Teams are not saved by PersistenceManager: a mission restart ends them.
 ]]
@@ -47,6 +51,7 @@
 ---@field task_at number|nil time of the last mark or lase
 ---@field sabotaged boolean|nil
 ---@field ready boolean|nil report ready (announced)
+---@field idle_since number|nil time the watched zone left enemy hands
 
 ---@class SpecialForcesCargo
 ---@field side coalition.side
@@ -54,6 +59,7 @@
 ---@field team number|nil id of an extracted team, nil for a fresh team not yet inserted
 ---@field target string|nil
 ---@field watched boolean|nil
+---@field field_time number|nil seconds the team spent in the field
 
 SpecialForces = {
     ---@type table<number, SpecialForcesTeam>
@@ -78,7 +84,10 @@ do
         max_teams = 2,
         insert_range = 5000,
         pickup_range = 300,
+        min_field_time = 5*60,
         observe_time = 20*60,
+        max_field_time = 90*60,
+        zone_lost_time = 10*60,
         intel_duration = 6*60*60,
         mark_duration = 15*60,
         task_range = 30000,
@@ -258,11 +267,21 @@ do
         return limit ~= nil and (tonumber(limit.max_troops) or 0) > 0
     end
 
+    --- Troop seats taken by a special forces team aboard the unit (0 if none).
+    --- CTLD's troop limit check adds this, so CTLD troops and a team share the seats.
+    ---@param unit Unit
+    ---@return number
+    function SpecialForces.seatsUsed(unit)
+        if not (unit and unit.getName) then return 0 end
+        if not SpecialForces.aboard[unit:getName()] then return 0 end
+        return math.max(1, num("team_size"))
+    end
+
     --- Troop seats left once the CTLD troops on board are counted.
     ---@param unit Unit
     local function freeSeats(unit)
         local limit = ctld.getAircraftLimit(unit)
-        local used = 0
+        local used = SpecialForces.seatsUsed(unit)
         local user = ctld.users and ctld.users[unit:getID()]
         for _, part in ipairs(user and user.parts or {}) do
             if part.type == ctld.AssetTypes.TROOPS then used = used + (part.troop_slots or 1) end
@@ -346,10 +365,23 @@ do
     end
 
     local function extract(unit, player, team)
-        local watched = now() - team.since >= num("observe_time")
+        local field_time = now() - team.since
+        local min_time = num("min_field_time")
+        -- A team just put down is still moving into position. It can be pulled out at
+        -- once only when a patrol is after it.
+        if field_time < min_time and not team.patrol then
+            return nil, string.format("team %d is moving into position, it can be picked up in %d seconds",
+                team.id, math.ceil(min_time - field_time))
+        end
+        local team_size = math.max(1, num("team_size"))
+        if freeSeats(unit) < team_size then
+            return nil, string.format("team %d needs %d free troop seats", team.id, team_size)
+        end
+        local watched = field_time >= num("observe_time")
         removeTeam(team)
         SpecialForces.aboard[unit:getName()] = {
             side = team.side, player = player, team = team.id, target = team.target, watched = watched,
+            field_time = field_time,
         }
         MissionLogger:info(string.format("SpecialForces: team %d extracted by %s (%s)", team.id, player, watched and "report" or "early"))
         if watched then
@@ -401,6 +433,8 @@ do
         local target = cargo.target and ZoneHandler.getFromName(cargo.target)
         local has_report = cargo.watched and target and target.side == enemyOf(side)
         local xp = has_report and num("xp_report") or num("xp_early")
+        -- no early reward for a team that hardly left the helicopter
+        if not has_report and (cargo.field_time or 0) < num("min_field_time") then xp = 0 end
 
         local text
         if has_report then
@@ -593,6 +627,14 @@ do
         tell(team.side, string.format("Special forces team %d near %s is lost: %s.", team.id, team.target, why), 15)
     end
 
+    --- A team left in the field makes its own way out: no report, no reward.
+    local function walkOut(team, why)
+        removeTeam(team)
+        MissionLogger:info(string.format("SpecialForces: team %d walked out: %s", team.id, why))
+        tell(team.side, string.format("Special forces team %d near %s %s and is making its own way out. No report.",
+            team.id, team.target, why), 15)
+    end
+
     local function sendPatrol(team, zone)
         local name = "SF Patrol " .. team.id
         local to = team.p
@@ -628,18 +670,27 @@ do
         local dt = SpecialForces.last_tick and math.max(0, t - SpecialForces.last_tick) or 0
         SpecialForces.last_tick = t
 
+        local max_field_time = num("max_field_time")
+        local zone_lost_time = num("zone_lost_time")
         for _, team in pairs(SpecialForces.teams) do
             local zone = ZoneHandler.getFromName(team.target)
             if team.lase_until and t >= team.lase_until then stopLaser(team) end
             if not leadOf(team.group) then
                 lose(team, "it was killed")
+            elseif max_field_time > 0 and t - team.since >= max_field_time then
+                walkOut(team, "waited too long for a pickup")
             elseif not zone or zone.side ~= enemyOf(team.side) then
                 -- the zone changed hands: nothing left to watch and nothing to fear
                 if team.patrol then
                     removeGroup(team.patrol)
                     team.patrol = nil
                 end
+                team.idle_since = team.idle_since or t
+                if zone_lost_time > 0 and t - team.idle_since >= zone_lost_time then
+                    walkOut(team, "has nothing left to watch")
+                end
             else
+                team.idle_since = nil
                 if not team.ready and t - team.since >= num("observe_time") then
                     team.ready = true
                     tell(team.side, string.format("Special forces team %d has its report on %s. Fly it out.", team.id, team.target), 15)
@@ -686,7 +737,18 @@ do
             local team = SpecialForces.teams[id]
             local left = num("observe_time") - (now() - team.since)
             local state = left > 0 and string.format("report in %d min", math.ceil(left / 60)) or "report ready, fly it out"
-            lines[#lines + 1] = string.format("  Team %d watching %s: %s%s", id, team.target, state,
+            local where = ""
+            local ok, mgrs = pcall(function()
+                local lat, lon = coord.LOtoLL(team.p)
+                return mist.tostringMGRS(coord.LLtoMGRS(lat, lon), 4)
+            end)
+            if ok and type(mgrs) == "string" then where = " at " .. mgrs end
+            local max_field_time = num("max_field_time")
+            local leaves = ""
+            if max_field_time > 0 then
+                leaves = string.format(", walks out in %d min", math.max(0, math.ceil((max_field_time - (now() - team.since)) / 60)))
+            end
+            lines[#lines + 1] = string.format("  Team %d watching %s%s: %s%s%s", id, team.target, where, state, leaves,
                 team.patrol and ", FOUND, a patrol is on its way" or "")
         end
         return table.concat(lines, "\n")
@@ -697,13 +759,14 @@ do
     ---------------------------------------------------------------------------
     --- Adds the Special Forces submenu to a group's Logistics menu. The submenu is
     --- a child of the tracked Logistics root, so it goes when that root is cleared.
+    --- Any aircraft can ask a team to mark, lase or sabotage; only troop-carrying
+    --- helicopters get the Next step command.
     ---@param gr_id number
     ---@param parent table Logistics menu path
     ---@param unit Unit
     function SpecialForces.addMenu(gr_id, parent, unit)
         if not cfg("enabled") then return end
         if not (unit and unit:isExist() and sideEnabled(unit:getCoalition())) then return end
-        if not SpecialForces.canCarry(unit) then return end
 
         local unit_name = unit:getName()
         local side = unit:getCoalition()
@@ -721,7 +784,9 @@ do
         end
 
         local sf_menu = missionCommands.addSubMenuForGroup(gr_id, "Special Forces", parent)
-        missionCommands.addCommandForGroup(gr_id, "Next step (load, insert, extract, deliver)", sf_menu, function() run(SpecialForces.step) end)
+        if SpecialForces.canCarry(unit) then
+            missionCommands.addCommandForGroup(gr_id, "Next step (load, insert, extract, deliver)", sf_menu, function() run(SpecialForces.step) end)
+        end
         missionCommands.addCommandForGroup(gr_id, "Team: mark a target", sf_menu, function() run(SpecialForces.task, "mark") end)
         missionCommands.addCommandForGroup(gr_id, "Team: lase a target (" .. num("laser_code") .. ")", sf_menu, function() run(SpecialForces.task, "lase") end)
         missionCommands.addCommandForGroup(gr_id, "Team: sabotage a structure", sf_menu, function() run(SpecialForces.task, "sabotage") end)
