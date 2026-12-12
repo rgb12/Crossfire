@@ -3134,6 +3134,10 @@ do
             outtxt = outtxt .. string.format("\n\nApproximate pilot location:\n%s\n%s\nMGRS: %s", 
                 mist.tostringLL(lat, lon, 4), mist.tostringLL(lat, lon, 4, true), mist.tostringMGRS(mgrs, 4))
             outtxt = outtxt .. "\n\nSmoke has been deployed near the pilot's location."
+            local beacon = RescueBeacons and RescueBeacons.beaconText(accepted_mission.pilot_position)
+            if beacon then
+                outtxt = outtxt .. "\n" .. beacon
+            end
             outtxt = outtxt .. string.format("\n\nLand within %dm of the pilot to complete the rescue.", Config.operations.csar_rescue_radius or 50)
         elseif accepted_mission.type == OperationTypes.STRATEGIC_AIRLIFT then
 

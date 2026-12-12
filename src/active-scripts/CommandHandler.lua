@@ -682,6 +682,11 @@ do
                 end)
             end
 
+            -- Special forces teams (troop-carrying helicopters only)
+            if SpecialForces then
+                SpecialForces.addMenu(gr_id, logistics_main_submenu, unit)
+            end
+
             -----------------------------------------------------------------------
             -- RESUPPLY REQUEST LOGIC
 
