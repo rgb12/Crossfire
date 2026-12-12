@@ -1,21 +1,13 @@
 ev = {}
 
--- Player helicopters with a capture in progress, by unit name
+-- Active player helicopters with a capture in progress by unit name
 ev.heli_captures = {}
 
---- Only helicopters that can carry CTLD troops capture a neutral zone by landing in
---- it (#260): attack helicopters such as the AH-64 cannot.
 ---@param unit Unit
 ---@return boolean
 function ev.canHelicopterCapture(unit)
-    local type_name = unit and unit.getTypeName and unit:getTypeName()
-    if not type_name then return false end
-    for _, limits in ipairs(ctld.aircraft_limits or {}) do
-        if limits.aircraft_type == type_name and (limits.max_troops or 0) > 0 then
-            return true
-        end
-    end
-    return false
+    local allowed = Config.allowed_helicopters_capture
+    return not allowed or utils.tableContains(allowed, unit:getTypeName())
 end
 
 function ev:onEvent(event)
@@ -297,7 +289,7 @@ function ev:onEvent(event)
                 for _,zone in ipairs(zones) do
                     if zone.side == coalition.side.NEUTRAL and zone:isPointInsideZone(unit:getPoint()) then
                         if not ev.canHelicopterCapture(unit) then
-                            trigger.action.outTextForUnit(u_id, "Unable to capture ".. zone.name ..", ".. unit:getTypeName() .." cannot carry troops.", 10)
+                            trigger.action.outTextForUnit(u_id, "Unable to capture ".. zone.name ..", ".. unit:getTypeName() .." is not allowed to capture zones.", 10)
                             trigger.action.outSoundForUnit(u_id, "transmission1.ogg")
                             break
                         end

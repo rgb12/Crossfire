@@ -1318,6 +1318,19 @@ Config = {
     -- (int) (meters)
     capture_helicopter_max_range = 150*1000 ,
 
+    -- (table<string>) player helicopters allowed to capture a neutral zone by landing in it
+    allowed_helicopters_capture = {
+        "UH-1H",
+        "Mi-8MT",
+        "Mi-24P",
+        "CH-47Fbl1",
+        "SA342L",
+        "SA342M",
+        "SA342Mistral",
+        "SA342Minigun",
+        "UH-60L",
+    },
+
     -- "Capture Area" logistics command: player airplanes stopped in a neutral zone capture it
     -- by holding position
     airplane_capture = {
