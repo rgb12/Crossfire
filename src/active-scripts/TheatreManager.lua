@@ -143,10 +143,12 @@ do
 
     -- Picks the next AI reinforcement for a side. Targets on a front with no
     -- reinforcement inbound come first, then lower level, then closer to the
-    -- front. The source is the nearest available logistics zone within range.
+    -- front. The source is the nearest available logistics zone within range
+    -- that is not in excluded_sources.
     ---@param side coalition.side
+    ---@param excluded_sources table|nil -- set of source zones to skip
     ---@return ZoneHandler|nil, ZoneHandler|nil -- target zone, source zone
-    function TheatreCommander.findAIReinforcementTask(side)
+    function TheatreCommander.findAIReinforcementTask(side, excluded_sources)
         local active = 0
         local covered_fronts = {}
         for _, task_type in ipairs(REINFORCEMENT_TASKS) do
@@ -162,7 +164,8 @@ do
 
         local sources = {}
         for _, zone in ipairs(zones) do
-            if zone.side == side and TheatreCommander.canSendAIReinforcement(zone) then
+            if zone.side == side and not (excluded_sources and excluded_sources[zone])
+            and TheatreCommander.canSendAIReinforcement(zone) then
                 sources[#sources + 1] = zone
             end
         end
@@ -193,7 +196,9 @@ do
             return a.dist < b.dist
         end)
 
-        local max_range = (Config.ai_reinforcement and Config.ai_reinforcement.max_source_distance) or 120000
+        -- 0 or missing means no limit, like the original per-zone dispatch
+        local max_range = (Config.ai_reinforcement and Config.ai_reinforcement.max_source_distance) or 0
+        if max_range <= 0 then max_range = math.huge end
         if not EraSystem.isHelicopterEraCapable() then
             max_range = math.min(max_range, Config.capture_convoy_range or 100000)
         end
@@ -214,12 +219,23 @@ do
         return nil, nil
     end
 
+    -- Sends the best AI reinforcement for a side. A source that initiateAITask
+    -- refuses (e.g. a helicopter still near it) is added to excluded_sources and
+    -- the next pair is tried, so one busy zone does not block the whole side.
     ---@param side coalition.side
+    ---@param excluded_sources table|nil -- set of refused source zones, updated in place
     ---@return boolean -- true if a reinforcement was sent
-    function TheatreCommander.dispatchAIReinforcement(side)
-        local to_zone, from_zone = TheatreCommander.findAIReinforcementTask(side)
-        if not to_zone or not from_zone then return false end
-        return TaskManager:initiateAITask(AITaskTypes.REINFORCEMENT_HELO, side, true, to_zone, from_zone, false)
+    function TheatreCommander.dispatchAIReinforcement(side, excluded_sources)
+        excluded_sources = excluded_sources or {}
+        for _ = 1, #zones do
+            local to_zone, from_zone = TheatreCommander.findAIReinforcementTask(side, excluded_sources)
+            if not to_zone or not from_zone then return false end
+            if TaskManager:initiateAITask(AITaskTypes.REINFORCEMENT_HELO, side, true, to_zone, from_zone, false) then
+                return true
+            end
+            excluded_sources[from_zone] = true
+        end
+        return false
     end
 
     function TheatreCommander:tick_1m()
@@ -276,8 +292,9 @@ do
         end
 
         for side, rolls in pairs(reinforcement_rolls) do
+            local excluded_sources = {}
             for _ = 1, rolls do
-                if not TheatreCommander.dispatchAIReinforcement(side) then break end
+                if not TheatreCommander.dispatchAIReinforcement(side, excluded_sources) then break end
             end
         end
 
