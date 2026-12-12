@@ -366,6 +366,11 @@ do
                                     end
                                 end
 
+                                -- Carrier decks move and sit above sea level: being on the deck is enough
+                                if enroute.from_zone and enroute.from_zone.carrier_source and not unit:inAir() then
+                                    stationary = true
+                                end
+
                                 if stationary then
                                     enroute.landed_candidate_since = enroute.landed_candidate_since or now
                                     if (now - enroute.landed_candidate_since) >= landed_delay then

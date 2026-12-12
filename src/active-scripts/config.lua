@@ -1557,6 +1557,65 @@ Config = {
         -- (bool)
         enabled = true,
     },
+
+    -- (table) AI flights launched from the carrier (carrier_setup.carrier_unit_name).
+    -- The carrier competes with land airbases for these tasks, the closest source wins.
+    -- Aircraft and weapons are taken from the carrier warehouse. Player paid requests
+    -- (F10 tasking menu) keep using land airbases, the carrier has no supply economy.
+    carrier_ai = {
+        -- (bool) enables AI flights from the carrier (needs carrier_setup.enabled)
+        enabled = false,
+        -- (int) (nautical miles) max distance from the carrier to the target
+        max_range_nm = 200,
+        -- (int) max AI flights from the carrier at the same time, all tasks combined
+        max_tasks = 3,
+        -- (table) tasks the carrier may launch, remove an entry to disable that task.
+        -- Each template is a late-activated group placed in the mission editor,
+        -- its aircraft, loadout and skill are used for the spawned flight.
+        tasks = {
+            CAS = {
+                -- (string) template group name in the mission
+                template = "BLUE CARRIER CAS",
+                -- (string) aircraft type of the template, checked in the carrier warehouse
+                aircraft_type = "FA-18C_hornet",
+                -- (int) max flights of this task from the carrier at the same time
+                limit = 1,
+                -- (table<string,int>) weapons needed in the carrier warehouse for the whole flight, {} = no check
+                payload = { ["weapons.missiles.AGM_65F"] = 4, ["weapons.missiles.AIM_9"] = 4 },
+            },
+            SEAD = {
+                -- (string) template group name in the mission
+                template = "BLUE CARRIER SEAD",
+                -- (string) aircraft type of the template, checked in the carrier warehouse
+                aircraft_type = "FA-18C_hornet",
+                -- (int) max flights of this task from the carrier at the same time
+                limit = 1,
+                -- (table<string,int>) weapons needed in the carrier warehouse for the whole flight, {} = no check
+                payload = { ["weapons.missiles.AGM_88"] = 4, ["weapons.missiles.AIM_9"] = 4 },
+            },
+            STRIKE = {
+                -- (string) template group name in the mission
+                template = "BLUE CARRIER STRIKE",
+                -- (string) aircraft type of the template, checked in the carrier warehouse
+                aircraft_type = "FA-18C_hornet",
+                -- (int) max flights of this task from the carrier at the same time
+                limit = 1,
+                -- (table<string,int>) weapons needed in the carrier warehouse for the whole flight, {} = no check
+                payload = { ["weapons.bombs.GBU_38"] = 4, ["weapons.missiles.AIM_9"] = 4 },
+            },
+            CAP = {
+                -- (string) template group name in the mission
+                template = "BLUE CARRIER CAP",
+                -- (string) aircraft type of the template, checked in the carrier warehouse
+                aircraft_type = "F-14B",
+                -- (int) max flights of this task from the carrier at the same time
+                limit = 1,
+                -- (table<string,int>) weapons needed in the carrier warehouse for the whole flight, {} = no check
+                payload = { ["weapons.missiles.AIM_54C_Mk47"] = 4, ["weapons.missiles.AIM_9"] = 4 },
+            },
+        },
+    },
+
     -- (table)
     motd = {
         -- (bool) enables/disables the MOTD system

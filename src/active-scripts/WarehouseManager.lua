@@ -1029,6 +1029,11 @@ do
         end
         local airbase_coalition = airbase:getCoalition()
 
+        -- Carrier flights use the payload listed in Config.carrier_ai
+        if TaskManager:isCarrierAirbase(airbase:getName()) then
+            return TaskManager:carrierPayloadInStock(airbase, ai_task_type)
+        end
+
         -- Check if payload definition exists for this coalition and task type
         if not WarehouseManager.AIPayloads[airbase_coalition] then
             MissionLogger:info("[PAYLOAD CHECK] No payload definitions for coalition "..airbase_coalition)
@@ -1144,6 +1149,11 @@ do
     ---@param ai_task_type AITaskTypes
     ---@return boolean
     function WarehouseManager:checkAircraftInStock(airbase_name,ai_task_type)
+
+        -- Carrier flights use the carrier template aircraft (Config.carrier_ai)
+        if TaskManager:isCarrierAirbase(airbase_name) then
+            return TaskManager:carrierHasAircraft(ai_task_type, 2)
+        end
 
         local airbase = Airbase.getByName(airbase_name)
         if not airbase then return false end
