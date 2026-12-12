@@ -118,10 +118,115 @@ do
         return best_zone
     end
 
+    local REINFORCEMENT_TASKS = {AITaskTypes.REINFORCEMENT_HELO, AITaskTypes.REINFORCEMENT_CONVOY}
+    local REINFORCEMENT_BUSY_TASKS = {AITaskTypes.REINFORCEMENT_HELO, AITaskTypes.REINFORCEMENT_CONVOY, AITaskTypes.CAPTURE_HELO}
+
+    -- A logistics zone can send an AI reinforcement if it has a helicopter left
+    -- and is neither sending nor receiving a reinforcement/capture helicopter.
+    ---@param zone ZoneHandler
+    ---@return boolean
+    function TheatreCommander.canSendAIReinforcement(zone)
+        return zone.zone_type == ZoneTypes.LOGISTICS
+            and (zone.heli_avail or 0) > 0
+            and not EnrouteManager:findByFromZone(zone, zone.side, REINFORCEMENT_BUSY_TASKS)
+            and not EnrouteManager:findByToZone(zone, zone.side, REINFORCEMENT_BUSY_TASKS)
+    end
+
+    -- Max active AI reinforcements per side: max_active, raised to one per front,
+    -- never above max_active_upper_bound.
+    ---@return integer
+    function TheatreCommander.getAIReinforcementLimit()
+        local cfg = Config.ai_reinforcement or {}
+        local limit = math.max(cfg.max_active or 2, Frontline.getFrontCount())
+        return math.min(limit, cfg.max_active_upper_bound or 4)
+    end
+
+    -- Picks the next AI reinforcement for a side. Targets on a front with no
+    -- reinforcement inbound come first, then lower level, then closer to the
+    -- front. The source is the nearest available logistics zone within range.
+    ---@param side coalition.side
+    ---@return ZoneHandler|nil, ZoneHandler|nil -- target zone, source zone
+    function TheatreCommander.findAIReinforcementTask(side)
+        local active = 0
+        local covered_fronts = {}
+        for _, task_type in ipairs(REINFORCEMENT_TASKS) do
+            for _, enroute in ipairs(EnrouteManager:findByTaskType(task_type, side)) do
+                active = active + 1
+                if enroute.to_zone and enroute.to_zone.zone then
+                    local front = Frontline.getNearestFront(enroute.to_zone.zone.point)
+                    covered_fronts[front or 0] = true
+                end
+            end
+        end
+        if active >= TheatreCommander.getAIReinforcementLimit() then return nil, nil end
+
+        local sources = {}
+        for _, zone in ipairs(zones) do
+            if zone.side == side and TheatreCommander.canSendAIReinforcement(zone) then
+                sources[#sources + 1] = zone
+            end
+        end
+        if #sources == 0 then return nil, nil end
+
+        local discovered = {}
+        local discovered_list = side == coalition.side.BLUE and stats.blue_discovered_zones or stats.red_discovered_zones
+        for _, name in ipairs(discovered_list or {}) do discovered[name] = true end
+
+        local max_dist_to_frontline = (Config.operations and Config.operations.reinforcement_max_distance_to_frontline) or math.huge
+        local candidates = {}
+        for _, zone in ipairs(zones) do
+            if zone.side == side and zone.level < 4 and discovered[zone.name]
+            and not EnrouteManager:findByToZone(zone, side, REINFORCEMENT_BUSY_TASKS) then
+                local front, dist = Frontline.getNearestFront(zone.zone.point)
+                if dist <= max_dist_to_frontline then
+                    candidates[#candidates + 1] = {
+                        zone = zone,
+                        covered = covered_fronts[front or 0] and 1 or 0,
+                        dist = dist,
+                    }
+                end
+            end
+        end
+        table.sort(candidates, function(a, b)
+            if a.covered ~= b.covered then return a.covered < b.covered end
+            if a.zone.level ~= b.zone.level then return a.zone.level < b.zone.level end
+            return a.dist < b.dist
+        end)
+
+        local max_range = (Config.ai_reinforcement and Config.ai_reinforcement.max_source_distance) or 120000
+        if not EraSystem.isHelicopterEraCapable() then
+            max_range = math.min(max_range, Config.capture_convoy_range or 100000)
+        end
+        for _, candidate in ipairs(candidates) do
+            local best_source, best_dist = nil, max_range
+            for _, source in ipairs(sources) do
+                if source ~= candidate.zone then
+                    local dist = mist.utils.get2DDist(source.zone.point, candidate.zone.zone.point)
+                    if dist <= best_dist then
+                        best_source, best_dist = source, dist
+                    end
+                end
+            end
+            if best_source then
+                return candidate.zone, best_source
+            end
+        end
+        return nil, nil
+    end
+
+    ---@param side coalition.side
+    ---@return boolean -- true if a reinforcement was sent
+    function TheatreCommander.dispatchAIReinforcement(side)
+        local to_zone, from_zone = TheatreCommander.findAIReinforcementTask(side)
+        if not to_zone or not from_zone then return false end
+        return TaskManager:initiateAITask(AITaskTypes.REINFORCEMENT_HELO, side, true, to_zone, from_zone, false)
+    end
+
     function TheatreCommander:tick_1m()
         MissionLogger:info("1 minute")
 
         local capture_helicopter_sent = false
+        local reinforcement_rolls = {}
         for _, zone in ipairs(zones) do
 
             capture_helicopter_sent = TheatreCommander.sendPotentialCapture(zone)
@@ -159,36 +264,23 @@ do
                 end
             end
 
-            -- this spawns a reinforcement helicopter
-            if math.random(1,100) <= Config.reinforcement_chance and zone.zone_type == ZoneTypes.LOGISTICS
-            and zone.heli_avail > 0
-            and (#EnrouteManager:findByTaskType(AITaskTypes.REINFORCEMENT_HELO,zone.side)
-                + #EnrouteManager:findByTaskType(AITaskTypes.REINFORCEMENT_CONVOY,zone.side)) < 2
-            and not EnrouteManager:findByFromZone(zone,zone.side,{AITaskTypes.REINFORCEMENT_HELO, AITaskTypes.REINFORCEMENT_CONVOY, AITaskTypes.CAPTURE_HELO})
-            -- don't dispatch from a logistics zone that itself has a reinforcement/capture helo inbound
-            and not EnrouteManager:findByToZone(zone,zone.side,{AITaskTypes.REINFORCEMENT_HELO, AITaskTypes.REINFORCEMENT_CONVOY, AITaskTypes.CAPTURE_HELO})
-            then
-                -- candidate targets include other LOGISTICS zones (any friendly discovered zone below tier 4)
-                local zones_to_upgrade = zone:filterZonesByDistance(zone.side,{},{},true)
-                local zone_to_upgrade = nil
-                if #zones_to_upgrade > 0 then
-                    local max_dist_to_frontline = Config.operations.reinforcement_max_distance_to_frontline or math.huge
-                    for _,zone_t_u in ipairs(zones_to_upgrade) do
-                        if zone_t_u.level < 4
-                        and Frontline.distanceToFrontline(zone_t_u.zone.point) <= max_dist_to_frontline
-                        and not EnrouteManager:findByToZone(zone_t_u,zone.side,{AITaskTypes.REINFORCEMENT_HELO, AITaskTypes.REINFORCEMENT_CONVOY, AITaskTypes.CAPTURE_HELO}) then
-                            zone_to_upgrade = zone_t_u
-                            break
-                        end
-                    end
-                end
-
-                if zone_to_upgrade then
-                    TaskManager:initiateAITask(AITaskTypes.REINFORCEMENT_HELO,zone.side,true,zone_to_upgrade,zone,false)
-                end
+            -- each available logistics zone rolls for an AI reinforcement; the
+            -- target and source are picked per side after the loop so every front
+            -- gets served
+            if (zone.side == coalition.side.RED or zone.side == coalition.side.BLUE)
+            and math.random(1,100) <= Config.reinforcement_chance
+            and TheatreCommander.canSendAIReinforcement(zone) then
+                reinforcement_rolls[zone.side] = (reinforcement_rolls[zone.side] or 0) + 1
             end
 
         end
+
+        for side, rolls in pairs(reinforcement_rolls) do
+            for _ = 1, rolls do
+                if not TheatreCommander.dispatchAIReinforcement(side) then break end
+            end
+        end
+
         EnrouteManager:checkEnroutes()
         ctld.monitorFARPDestruction()
 
