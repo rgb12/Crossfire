@@ -3667,6 +3667,7 @@ EraSystem = {} do
                 AITaskTypes.AWACS,
                 AITaskTypes.JTAC,
                 AITaskTypes.INTERCEPT,
+                AITaskTypes.CAS_HELO,
             },
             [Eras.EARLYCOLDWAR] = {
                 AITaskTypes.SEAD,

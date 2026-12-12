@@ -490,6 +490,7 @@ do
             [Stocks.Aircraft.AH64D_BLKII]                = StockTypes.ATTACK_HELICOPTER,
             [Stocks.Aircraft.AH64A]                = StockTypes.ATTACK_HELICOPTER,
             [Stocks.Aircraft.AH64D]                = StockTypes.ATTACK_HELICOPTER,
+            [Stocks.Aircraft.MI28N]                = StockTypes.ATTACK_HELICOPTER,
             [Stocks.Aircraft.UH_60L]                = StockTypes.LOGISTICS_HELICOPTER,
             [Stocks.Aircraft.UH60A]                = StockTypes.LOGISTICS_HELICOPTER,
 
@@ -1138,6 +1139,84 @@ do
 
         warehouse:setItem(heli_type, count - 1)
         return true
+    end
+
+    -- Payloads of the helicopters placed in the mission editor (player slots, templates),
+    -- keyed by unit type, so AI attack helicopters get a loadout valid for their airframe.
+    ---@type table<string, table>|nil
+    local helo_payloads = nil
+
+    ---@param heli_type string
+    ---@return table|nil payload shared cached table, do not modify
+    local function findHeloPayload(heli_type)
+        if not helo_payloads then
+            helo_payloads = {}
+            local pylon_counts = {}
+            for _, coal_data in pairs((env.mission and env.mission.coalition) or {}) do
+                for _, ctry in pairs(coal_data.country or {}) do
+                    for _, grp in pairs((ctry.helicopter and ctry.helicopter.group) or {}) do
+                        for _, u in pairs(grp.units or {}) do
+                            local payload = u.type and u.payload
+                            if payload and type(payload.pylons) == "table" then
+                                -- Keep the most armed loadout seen for each type
+                                local n = 0
+                                for _ in pairs(payload.pylons) do n = n + 1 end
+                                if n > (pylon_counts[u.type] or 0) then
+                                    pylon_counts[u.type] = n
+                                    helo_payloads[u.type] = payload
+                                end
+                            end
+                        end
+                    end
+                end
+            end
+        end
+        return helo_payloads[heli_type]
+    end
+
+    ---@param heli_type string
+    ---@return table|nil payload copy of a mission placed loadout for this type
+    function WarehouseManager:getAttackHeloPayload(heli_type)
+        local payload = findHeloPayload(heli_type)
+        return payload and mist.utils.deepCopy(payload) or nil
+    end
+
+    ---@type table<coalition.side, string[]>
+    local attack_helo_types = {}
+
+    --- Attack helicopter type to launch from a FARP warehouse: enabled for the side
+    --- (era + whitelist) and above the aircraft reserve. Types with a known loadout
+    --- come first, then the best stocked one.
+    ---@param airbase Airbase linked FARP / roadbase airbase
+    ---@param side coalition.side
+    ---@return string|nil heli_type, integer available airframes above the reserve
+    function WarehouseManager:getAttackHeloForFarp(airbase, side)
+        if not airbase or airbase:getCoalition() ~= side then return nil, 0 end
+        local warehouse = airbase:getWarehouse()
+        if not warehouse then return nil, 0 end
+
+        if not attack_helo_types[side] then
+            attack_helo_types[side] = {}
+            for heli_type in pairs(EraSystem.getEnabledAircraft(side)) do
+                if self:classifyAircraftRole(heli_type) == StockTypes.ATTACK_HELICOPTER then
+                    table.insert(attack_helo_types[side], heli_type)
+                end
+            end
+        end
+
+        local reserve = self:getAircraftReserveThreshold()
+        local best_type, best_avail, best_armed = nil, 0, false
+        for _, heli_type in ipairs(attack_helo_types[side]) do
+            local avail = (warehouse:getItemCount(heli_type) or 0) - reserve
+            if avail > 0 then
+                local armed = findHeloPayload(heli_type) ~= nil
+                if not best_type or (armed and not best_armed)
+                or (armed == best_armed and avail > best_avail) then
+                    best_type, best_avail, best_armed = heli_type, avail, armed
+                end
+            end
+        end
+        return best_type, best_avail
     end
 
     ---@param airbase_name string

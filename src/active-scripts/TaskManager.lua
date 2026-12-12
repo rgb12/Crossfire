@@ -202,6 +202,151 @@ do
         return new_group
     end
 
+    local HELO_AIRSPAWN_ALT   = 150  -- metres AGL for the helicopter rescue air-spawn
+    local HELO_AIRSPAWN_SPEED = 40   -- m/s for the helicopter rescue air-spawn
+    local HELO_CRUISE_ALT     = 60   -- metres AGL, attack helicopters transit low
+    local HELO_CRUISE_SPEED   = 55   -- m/s (~105 kts)
+
+    --- Points a route point at an airbase: FARPs (helipads) use helipadId/linkUnit,
+    --- airfields (roadbase strips) use airdromeId.
+    ---@param airbase Airbase
+    ---@param point table
+    ---@return table point
+    local function linkPointToAirbase(airbase, point)
+        local desc = airbase:getDesc()
+        if desc and desc.category == Airbase.Category.HELIPAD then
+            point.helipadId = airbase:getID()
+            point.linkUnit = airbase:getID()
+        else
+            point.airdromeId = airbase:getID()
+        end
+        return point
+    end
+
+    ---@param group_data table
+    ---@param name string
+    local function nameSpawnGroup(group_data, name)
+        group_data.name = name
+        for i, unit in ipairs(group_data.units) do
+            unit.name = name .. "_u" .. i
+        end
+    end
+
+    --- Builds an attack helicopter group in script (no mission editor template needed):
+    --- the airframe comes from the FARP warehouse, the loadout from a mission placed
+    --- helicopter of the same type (guns only if there is none).
+    ---@param heli_type string
+    ---@param flight_size integer
+    ---@param side coalition.side
+    ---@return table group_data for mist.dynAdd, without route
+    local function buildAttackHeloGroupData(heli_type, flight_size, side)
+        local payload = WarehouseManager:getAttackHeloPayload(heli_type)
+        if not payload then
+            local ok, desc = pcall(Unit.getDescByName, heli_type)
+            payload = { pylons = {}, fuel = (ok and desc and desc.fuelMassMax) or 1000, gun = 100 }
+        end
+
+        local group_data = {
+            task           = "CAS",
+            category       = "HELICOPTER",
+            country        = (side == coalition.side.BLUE) and country.id.CJTF_BLUE or country.id.CJTF_RED,
+            lateActivation = false,
+            uncontrolled   = false,
+            start_time     = 0,
+            units          = {},
+        }
+        for i = 1, flight_size do
+            group_data.units[i] = {
+                type    = heli_type,
+                skill   = "High",
+                heading = 0,
+                payload = mist.utils.deepCopy(payload),
+            }
+        end
+        local stamp = string.format("%d_%d", math.floor(timer.getTime()), math.random(100, 999))
+        nameSpawnGroup(group_data, utils.coalitionToString(side) .. " Attack Helo " .. stamp)
+        return group_data
+    end
+
+    --- Spawns a script-built helicopter group hot on a FARP / airbase parking, falling
+    --- back to a low air start next to it when the parking spawn does not appear.
+    ---@param group_data table mist.dynAdd group table (units carry type and payload)
+    ---@param airbase Airbase
+    ---@param on_spawn fun(new_group:table) called for the parking spawn, and again for the air start
+    ---@return table|boolean
+    function TaskManager:spawnAIHeloFromAirbase(group_data, airbase, on_spawn)
+        if not airbase then return false end
+        local base_pt = airbase:getPoint()
+        local airbase_name = airbase:getName()
+
+        local parking_data = mist.utils.deepCopy(group_data)
+        parking_data.route = { points = { linkPointToAirbase(airbase, {
+            alt      = 0,
+            alt_type = "BARO",
+            type     = "TakeOffParkingHot",
+            action   = "From Parking Area Hot",
+            x        = base_pt.x,
+            y        = base_pt.z,
+            speed    = 0,
+            name     = "Startup " .. airbase_name,
+        }) } }
+        for i, unit in ipairs(parking_data.units) do
+            unit.x, unit.y = base_pt.x + (i - 1) * 25, base_pt.z
+            unit.alt, unit.alt_type, unit.speed = 0, "BARO", 0
+        end
+
+        local new_group = mist.dynAdd(parking_data)
+        if not new_group then
+            MissionLogger:info("AI helicopter spawn failed for '" .. tostring(group_data.name) .. "' at " .. airbase_name)
+            return false
+        end
+        on_spawn(new_group)
+
+        local spawned_name = new_group.name
+        timer.scheduleFunction(function()
+            local grp = Group.getByName(spawned_name)
+            if grp and grp:isExist() and grp:getSize() > 0 then return end
+
+            MissionLogger:info("AI helicopter " .. spawned_name .. " failed to appear at " .. airbase_name .. ", falling back to air-spawn.")
+            EnrouteManager:remove(spawned_name)
+            if grp and grp:isExist() then grp:destroy() end
+
+            local air_data = mist.utils.deepCopy(group_data)
+            nameSpawnGroup(air_data, spawned_name .. "_air")
+            local spawn_x, spawn_y = base_pt.x + 300, base_pt.z + 300
+            local ground = land.getHeight({ x = spawn_x, y = spawn_y })
+            air_data.route = { points = { {
+                alt      = HELO_AIRSPAWN_ALT,
+                alt_type = AI.Task.AltitudeType.RADIO,
+                type     = AI.Task.WaypointType.TURNING_POINT,
+                action   = AI.Task.WaypointType.TURNING_POINT,
+                x        = spawn_x,
+                y        = spawn_y,
+                speed    = HELO_AIRSPAWN_SPEED,
+            } } }
+            for i, unit in ipairs(air_data.units) do
+                unit.x, unit.y = spawn_x + (i - 1) * 60, spawn_y
+                unit.alt, unit.alt_type, unit.speed = ground + HELO_AIRSPAWN_ALT, "BARO", HELO_AIRSPAWN_SPEED
+            end
+
+            local air_group = mist.dynAdd(air_data)
+            if not air_group then
+                MissionLogger:info("AI helicopter air-spawn FAILED for '" .. spawned_name .. "' at " .. airbase_name)
+                return
+            end
+            -- The parking spawn took nothing from the warehouse, take the airframes now
+            local warehouse = airbase:getWarehouse()
+            local heli_type = air_data.units[1] and air_data.units[1].type
+            if warehouse and heli_type then
+                local count = warehouse:getItemCount(heli_type) or 0
+                warehouse:setItem(heli_type, math.max(count - #air_data.units, 0))
+            end
+            on_spawn(air_group)
+        end, {}, timer.getTime() + 3)
+
+        return new_group
+    end
+
     -- Returns true if any enroute helo of the given task types is within min_dist metres of zone.
     local function heloNearZone(zone, side, task_types, min_dist)
         for _, enroute in ipairs(EnrouteManager.enroutes) do
@@ -1184,6 +1329,50 @@ do
             end
             MissionLogger:info(utils.coalitionToString(side) .." reinforcement heli from " .. from_zone.name .. " sent to " .. to_zone.name)
             return true
+        elseif ai_task_type == AITaskTypes.CAS_HELO and to_zone and from_zone then
+
+            local farp = from_zone.side == side and from_zone.linked_farp and Airbase.getByName(from_zone.linked_farp)
+            if not farp then
+                MissionLogger:info("[CAS HELO] No friendly FARP at " .. from_zone.name)
+                sendText("Attack helicopters unavailable, " .. from_zone.name .. " has no friendly FARP.")
+                return false
+            end
+
+            if prevent_duplicates and EnrouteManager:findByToZone(to_zone, side, {AITaskTypes.CAS_HELO}) then
+                MissionLogger:info("[CAS HELO] Attack helicopters already tasked for " .. to_zone.name)
+                sendText("Attack helicopters already tasked for " .. to_zone.name)
+                return false
+            end
+
+            local heli_type, available = WarehouseManager:getAttackHeloForFarp(farp, side)
+            if not heli_type then
+                MissionLogger:info("[CAS HELO] No attack helicopter in stock at " .. from_zone.name)
+                sendText("Attack helicopters unavailable from " .. from_zone.name .. ", check warehouse stock.")
+                return false
+            end
+
+            local wanted = (Config.ai_attack_helicopters and Config.ai_attack_helicopters.flight_size) or 2
+            local flight_size = math.max(1, math.min(wanted, available))
+            local group_data = buildAttackHeloGroupData(heli_type, flight_size, side)
+
+            local function register(grp)
+                local ai_enroute_data = EnrouteManager:add({
+                    to_zone = to_zone,
+                    side = side,
+                    from_zone = from_zone,
+                    group_name = grp.name,
+                    ai_task_type = ai_task_type
+                })
+                self:setCASHELOTask(grp.name, ai_enroute_data, farp)
+            end
+            if not self:spawnAIHeloFromAirbase(group_data, farp, register) then
+                sendText("Attack helicopters failed to spawn at " .. from_zone.name .. ".")
+                return false
+            end
+
+            MissionLogger:info(string.format("[CAS HELO] %s %dx %s from %s sent to %s",
+                utils.coalitionToString(side), flight_size, heli_type, from_zone.name, to_zone.name))
+            return true
         end
 
         return false
@@ -2090,6 +2279,102 @@ do
             trigger.action.outTextForCoalition(enroute_data.side, "CAS mission tasked, engaging: "..enroute_data.to_zone.name,10)
             trigger.action.outSoundForCoalition(enroute_data.side, "transmission1.ogg")
             MissionLogger:info("CAS flight tasked, engaging: "..enroute_data.to_zone.name)
+        end, {}, timer.getTime() + 12)
+    end
+
+    --- Attack helicopter CAS: low transit to a stand-off point short of the zone,
+    --- attack its ground groups from there, then land back on the FARP.
+    ---@param helo_group_name string
+    ---@param enroute_data EnrouteObj
+    ---@param farp Airbase FARP / airbase to land back on
+    function TaskManager:setCASHELOTask(helo_group_name, enroute_data, farp)
+        timer.scheduleFunction(function()
+            local helo_gr = Group.getByName(helo_group_name)
+            if not (helo_gr and helo_gr:isExist()) then return end
+            local lead = helo_gr:getUnit(1)
+            local start_pos = mist.getLeadPos(helo_group_name)
+            if not (lead and start_pos) then return end
+            local to_zone = enroute_data.to_zone
+
+            local tasks = {}
+            local target_point
+            for _, grp_name in ipairs(to_zone.linked_groups or {}) do
+                local grp = Group.getByName(grp_name)
+                if grp and grp:isExist() and grp:getSize() > 0 then
+                    table.insert(tasks, {
+                        enabled = true,
+                        auto = false,
+                        id = 'AttackGroup',
+                        number = #tasks + 1,
+                        params = { groupId = grp:getID(), groupAttack = true }
+                    })
+                    if not target_point then
+                        local u = grp:getUnit(1)
+                        if u and u:isExist() then target_point = u:getPoint() end
+                    end
+                end
+            end
+            if #tasks == 0 then
+                MissionLogger:info("[CAS HELO] No enemy ground groups left in " .. to_zone.name .. ", flight returns to base.")
+            end
+            target_point = target_point or to_zone.zone.point
+
+            -- Attack position: stand-off distance short of the target, on the FARP side
+            local standoff = (Config.ai_attack_helicopters and Config.ai_attack_helicopters.standoff_distance) or 4000
+            local dx, dz = target_point.x - start_pos.x, target_point.z - start_pos.z
+            local dist = math.sqrt(dx * dx + dz * dz)
+            local ratio = 0
+            if dist > 0 then ratio = math.max(dist - standoff, dist * 0.5) / dist end
+            local attack_pos = { x = start_pos.x + dx * ratio, y = start_pos.z + dz * ratio }
+
+            local points = {}
+            if lead:inAir() then
+                table.insert(points, {
+                    type = AI.Task.WaypointType.TURNING_POINT,
+                    action = AI.Task.TurnMethod.FIN_POINT,
+                    x = start_pos.x, y = start_pos.z,
+                    alt = HELO_CRUISE_ALT, alt_type = AI.Task.AltitudeType.RADIO,
+                    speed = HELO_CRUISE_SPEED
+                })
+            else
+                table.insert(points, {
+                    type = AI.Task.WaypointType.TAKEOFF,
+                    action = AI.Task.TurnMethod.FIN_POINT,
+                    x = start_pos.x, y = start_pos.z,
+                    alt_type = AI.Task.AltitudeType.RADIO
+                })
+            end
+            table.insert(points, {
+                type = AI.Task.WaypointType.TURNING_POINT,
+                action = AI.Task.TurnMethod.FIN_POINT,
+                x = attack_pos.x, y = attack_pos.y,
+                alt = HELO_CRUISE_ALT, alt_type = AI.Task.AltitudeType.RADIO,
+                speed = HELO_CRUISE_SPEED,
+                task = { id = 'ComboTask', params = { tasks = tasks } }
+            })
+
+            local land_point = {
+                type = AI.Task.WaypointType.LAND,
+                action = AI.Task.TurnMethod.FIN_POINT,
+                x = start_pos.x, y = start_pos.z,
+                alt = HELO_CRUISE_ALT, alt_type = AI.Task.AltitudeType.RADIO,
+                speed = HELO_CRUISE_SPEED
+            }
+            if farp and farp:isExist() then
+                local farp_pt = farp:getPoint()
+                land_point.x, land_point.y = farp_pt.x, farp_pt.z
+                linkPointToAirbase(farp, land_point)
+            end
+            table.insert(points, land_point)
+
+            local ctrl = helo_gr:getController()
+            ctrl:setTask({ id = 'Mission', params = { route = { airborne = lead:inAir(), points = points } } })
+            ctrl:setOption(AI.Option.Air.id.REACTION_ON_THREAT, AI.Option.Air.val.REACTION_ON_THREAT.EVADE_FIRE)
+            ctrl:setOption(AI.Option.Air.id.RTB_ON_BINGO, true)
+
+            trigger.action.outTextForCoalition(enroute_data.side, "Attack helicopters from " .. enroute_data.from_zone.name .. " tasked, engaging: " .. to_zone.name, 10)
+            trigger.action.outSoundForCoalition(enroute_data.side, "transmission1.ogg")
+            MissionLogger:info("[CAS HELO] " .. helo_group_name .. " tasked, engaging: " .. to_zone.name)
         end, {}, timer.getTime() + 12)
     end
 

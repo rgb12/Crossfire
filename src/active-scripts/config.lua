@@ -1151,6 +1151,27 @@ Config = {
         },
     },
 
+    -- (table) AI attack helicopters taking off from friendly FARP / roadbase zones
+    -- to fly close air support on nearby enemy zones, for both coalitions. The
+    -- helicopter type is taken from the FARP warehouse (era / whitelist aware).
+    ai_attack_helicopters = {
+        -- (bool) enables/disables AI attack helicopter flights
+        enable = true,
+        -- (int) (seconds) how often each coalition looks for a target. Avoid
+        -- multiples of 15 to reduce lag spikes
+        dispatcher_interval = 6*60+11,
+        -- (int) (meters) maximum distance between the FARP and the enemy zone
+        max_range = 40*1000,
+        -- (int) maximum attack helicopter flights alive at the same time, per coalition
+        max_per_side = 2,
+        -- (int) helicopters per flight (fewer if the FARP warehouse holds less)
+        flight_size = 2,
+        -- (int) (seconds) delay before the same FARP launches another flight
+        farp_cooldown = 20*60,
+        -- (int) (meters) the flight starts its attack this far short of the target zone
+        standoff_distance = 4000,
+    },
+
     -- (table)
     ctld = {
         -- (string)
