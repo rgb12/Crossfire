@@ -10,7 +10,9 @@ do
     ---@class EWRSSavedSettings
     ---@field enabled boolean whether the player had EWRS reports enabled
     ---@field view_radius number last chosen detection radius in meters
+    ---@field ucid string|nil DCS player ID the settings belong to (multiplayer only)
 
+    --- Keyed like ExperienceManager.user_data (UCID, or player name in single player)
     ---@type table<string, EWRSSavedSettings>
     EWRS.saved_settings = {}
 
@@ -22,13 +24,17 @@ do
         if not unit.getPlayerName then return end
         local player_name = unit:getPlayerName()
         if not player_name then return end
+        local user_key = ExperienceManager.getUserKey(unit)
 
-        local setting = EWRS.saved_settings[player_name] or {}
+        local setting = EWRS.saved_settings[user_key] or {}
         setting.enabled = enabled
         if view_radius then
             setting.view_radius = view_radius
         end
-        EWRS.saved_settings[player_name] = setting
+        if user_key ~= player_name then
+            setting.ucid = user_key
+        end
+        EWRS.saved_settings[user_key] = setting
     end
 
     ---@param side coalition.side
@@ -282,7 +288,7 @@ do
         local player_name = unit:getPlayerName()
         if not player_name then return end
 
-        local setting = EWRS.saved_settings[player_name]
+        local setting = EWRS.saved_settings[ExperienceManager.getUserKey(unit)]
         if setting and setting.enabled then
             self:addUser(unit:getName(), unit, setting.view_radius or mist.utils.NMToMeters(40))
         end

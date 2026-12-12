@@ -353,13 +353,14 @@ function ev:onEvent(event)
     elseif event.id == world.event.S_EVENT_SHOT and event.weapon then
         if Config.moab and Config.moab.enabled and moabIsMoabWeapon(event.weapon) then
             local dropper = moabFindDropper(event.weapon:getPoint())
-            local player_name, side = nil, nil
+            local player_name, side, user_key = nil, nil, nil
             if dropper then
                 player_name = dropper:getPlayerName()
                 side = dropper:getCoalition()
+                user_key = ExperienceManager.getUserKey(dropper)
             end
             MissionLogger:info("MOAB released: " .. event.weapon:getTypeName() .. " by " .. tostring(player_name))
-            moabTrackWeapon(event.weapon, player_name, side)
+            moabTrackWeapon(event.weapon, player_name, side, user_key)
         end
     end
 end
@@ -400,7 +401,8 @@ end
 ---@param weapon Weapon
 ---@param player_name string|nil
 ---@param side number|nil
-function moabTrackWeapon(weapon, player_name, side)
+---@param user_key string|nil player data key (see ExperienceManager.getUserKey)
+function moabTrackWeapon(weapon, player_name, side, user_key)
     local last = weapon:getPoint()
     timer.scheduleFunction(function(_, time)
         if weapon:isExist() then
@@ -408,7 +410,7 @@ function moabTrackWeapon(weapon, player_name, side)
             return time + 0.1
         end
         local gz = { x = last.x, y = land.getHeight({ x = last.x, y = last.z }), z = last.z }
-        moabDetonate(gz, player_name, side)
+        moabDetonate(gz, player_name, side, user_key)
         return nil
     end, nil, timer.getTime() + 0.1)
 end
@@ -529,7 +531,8 @@ end
 ---@param gz table vec3 ground zero
 ---@param player_name string|nil player credited with enemy kills (nil = no XP, e.g. Jupiter)
 ---@param side number|nil coalition of the dropper, used to decide what counts as an enemy
-function moabDetonate(gz, player_name, side)
+---@param user_key string|nil player data key (see ExperienceManager.getUserKey)
+function moabDetonate(gz, player_name, side, user_key)
     local now = timer.getTime()
     MissionLogger:info(string.format("MOAB detonation at x=%.0f z=%.0f (player: %s)", gz.x, gz.z, tostring(player_name)))
 
@@ -605,7 +608,7 @@ function moabDetonate(gz, player_name, side)
         end
 
         if not player_name then return end
-        local user = Config.reward_system.enable and ExperienceManager.user_data[player_name] or nil
+        local user = Config.reward_system.enable and ExperienceManager.user_data[user_key or player_name] or nil
         local kills, xp_total = 0, 0
         for _, e in ipairs(enemies) do
             if not moabIsAlive(e.obj) then

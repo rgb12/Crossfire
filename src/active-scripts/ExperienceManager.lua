@@ -12,11 +12,109 @@ do
     ---@field unclaimed_tokens number
     ---@field unclaimed_xp number
     ---@field stats table|nil
+    ---@field ucid string|nil DCS player ID the record belongs to (multiplayer only)
 
+    --- Keyed by user key: the player's UCID in multiplayer, the player name in single player
     ---@type UserData[]
     ExperienceManager.user_data = {}
 
     ExperienceManager.airbone_users = {}
+
+    -- [unit_name] = { name = player_name, key = user_key }, last key resolved for a slot.
+    -- Used when the server no longer lists the player (e.g. leave events on disconnect).
+    ExperienceManager.unit_keys = {}
+
+    ---@param unit Unit
+    ---@return string|nil
+    local function safeUnitName(unit)
+        if not unit or not unit.getName then return nil end
+        local ok, name = pcall(unit.getName, unit)
+        if ok and type(name) == "string" then return name end
+        return nil
+    end
+
+    --- Looks up the UCID of a connected player by name through the server's net API.
+    --- If several connected players share the name, the one sitting in `unit`'s slot wins.
+    ---@param player_name string
+    ---@param unit Unit|nil
+    ---@return string|nil ucid nil in single player or when the player isn't listed
+    local function findUcid(player_name, unit)
+        if type(net) ~= "table" or type(net.get_player_list) ~= "function"
+        or type(net.get_player_info) ~= "function" then return nil end
+
+        local ok, list = pcall(net.get_player_list)
+        if not ok or type(list) ~= "table" then return nil end
+
+        local slot = nil
+        if unit and unit.getID then
+            local ok_id, id = pcall(unit.getID, unit)
+            if ok_id and id then slot = tostring(id) end
+        end
+
+        local found = nil
+        for _, player_id in pairs(list) do
+            local ok_name, name = pcall(net.get_player_info, player_id, 'name')
+            if ok_name and name == player_name then
+                local ok_ucid, ucid = pcall(net.get_player_info, player_id, 'ucid')
+                if ok_ucid and type(ucid) == "string" and ucid ~= "" then
+                    if not slot then return ucid end
+                    found = found or ucid
+                    local ok_slot, player_slot = pcall(net.get_player_info, player_id, 'slot')
+                    if ok_slot and tostring(player_slot) == slot then return ucid end
+                end
+            end
+        end
+        return found
+    end
+
+    --- Moves a record saved under the player name (old saves) to the UCID key, once.
+    --- Records that already belong to a UCID are never taken over.
+    ---@param store table|nil
+    ---@param key string ucid
+    ---@param player_name string
+    local function adoptLegacyRecord(store, key, player_name)
+        if type(store) ~= "table" or key == player_name or store[key] ~= nil then return end
+        local legacy = store[player_name]
+        if type(legacy) ~= "table" or legacy.ucid ~= nil then return end
+        store[player_name] = nil
+        legacy.ucid = key
+        store[key] = legacy
+        MissionLogger:info("USER: moved saved data of " .. player_name .. " to their player ID")
+    end
+
+    --- Returns the key player data is stored under: the UCID in multiplayer, the name otherwise
+    ---@param player_name string
+    ---@param unit Unit|nil the player's unit, if known
+    ---@return string|nil
+    function ExperienceManager.keyForName(player_name, unit)
+        if type(player_name) ~= "string" or player_name == "" then return nil end
+        local unit_name = safeUnitName(unit)
+
+        local ucid = findUcid(player_name, unit)
+        if not ucid then
+            local cached = unit_name and ExperienceManager.unit_keys[unit_name]
+            if cached and cached.name == player_name then return cached.key end
+            return player_name
+        end
+
+        if unit_name then
+            ExperienceManager.unit_keys[unit_name] = { name = player_name, key = ucid }
+        end
+        adoptLegacyRecord(ExperienceManager.user_data, ucid, player_name)
+        adoptLegacyRecord(EWRS and EWRS.saved_settings, ucid, player_name)
+
+        -- name is kept for display (and the AI commander)
+        local user = ExperienceManager.user_data[ucid]
+        if user then user.name = player_name end
+        return ucid
+    end
+
+    ---@param unit Unit
+    ---@return string|nil
+    function ExperienceManager.getUserKey(unit)
+        if not unit or not unit.getPlayerName then return nil end
+        return ExperienceManager.keyForName(unit:getPlayerName(), unit)
+    end
 
     ---@type number
     ExperienceManager.xp_multiplier = 1
@@ -49,18 +147,18 @@ do
         return 200 * math.floor(airtime/(600))
     end
 
-    ---@param player_name string
+    ---@param user_key string
     ---@param at_time number
     ---@return number
-    function ExperienceManager:getAirtime(player_name, at_time)
-        local airborne_user = ExperienceManager.airbone_users[player_name]
+    function ExperienceManager:getAirtime(user_key, at_time)
+        local airborne_user = ExperienceManager.airbone_users[user_key]
         if not airborne_user then return 0 end
         return math.max(0, at_time - (airborne_user.take_off_time or at_time))
     end
 
 
-    ExperienceManager.session_tick = {}   -- [player_name] = timer.getTime(), of last playtime flush
-    ExperienceManager.lost_this_life = {} -- [player_name] = true, once the airframe is counted as lost
+    ExperienceManager.session_tick = {}   -- [user_key] = timer.getTime(), of last playtime flush
+    ExperienceManager.lost_this_life = {} -- [user_key] = true, once the airframe is counted as lost
     ExperienceManager.session_unit = {}
 
     --- Creates the stats table if missing (migrates the old {total=, month=, week=, day=} layout)
@@ -85,39 +183,39 @@ do
     end
 
     --- Adds time spent in slot since the last flush to PLAYTIME
-    ---@param player_name string
+    ---@param user_key string
     ---@param confirmed boolean|nil true when called from an event proving the player was in the unit until now
     --- (the unit may already be gone on crash/death, so the existence check would drop the time)
-    function ExperienceManager:flushPlaytime(player_name, confirmed)
-        local tick = ExperienceManager.session_tick[player_name]
-        local user = ExperienceManager.user_data[player_name]
+    function ExperienceManager:flushPlaytime(user_key, confirmed)
+        local tick = ExperienceManager.session_tick[user_key]
+        local user = ExperienceManager.user_data[user_key]
         if not tick or not user then return end
-        local unit = not confirmed and Unit.getByName(ExperienceManager.session_unit[player_name] or "")
-        if not confirmed and not (unit and unit:isExist() and unit:getPlayerName() == player_name) then
-            ExperienceManager.session_tick[player_name] = nil
+        local unit = not confirmed and Unit.getByName(ExperienceManager.session_unit[user_key] or "")
+        if not confirmed and not (unit and unit:isExist() and unit:getPlayerName() == user.name) then
+            ExperienceManager.session_tick[user_key] = nil
             return
         end
         local now = timer.getTime()
         ExperienceManager:addStat(user, StatTypes.PLAYTIME, math.floor(now - tick))
-        ExperienceManager.session_tick[player_name] = now
+        ExperienceManager.session_tick[user_key] = now
     end
 
     function ExperienceManager:flushAllPlaytime()
-        for player_name, _ in pairs(ExperienceManager.session_tick) do
-            ExperienceManager:flushPlaytime(player_name)
+        for user_key, _ in pairs(ExperienceManager.session_tick) do
+            ExperienceManager:flushPlaytime(user_key)
         end
     end
 
     --- Ends the playtime session and counts the airframe as lost (once per life)
-    ---@param player_name string
+    ---@param user_key string
     ---@param stat StatTypes
-    local function onPlayerLost(player_name, stat)
-        local user = ExperienceManager.user_data[player_name]
+    local function onPlayerLost(user_key, stat)
+        local user = ExperienceManager.user_data[user_key]
         if not user then return end
-        ExperienceManager:flushPlaytime(player_name, true)
-        ExperienceManager.session_tick[player_name] = nil
-        if not ExperienceManager.lost_this_life[player_name] then
-            ExperienceManager.lost_this_life[player_name] = true
+        ExperienceManager:flushPlaytime(user_key, true)
+        ExperienceManager.session_tick[user_key] = nil
+        if not ExperienceManager.lost_this_life[user_key] then
+            ExperienceManager.lost_this_life[user_key] = true
             ExperienceManager:addStat(user, stat, 1)
         end
     end
@@ -133,7 +231,7 @@ do
     ---@param user UserData
     ---@return string
     function ExperienceManager:formatStats(user)
-        ExperienceManager:flushPlaytime(user.name)
+        ExperienceManager:flushPlaytime(user.ucid or user.name)
         local stats = ensureStats(user)
 
         local lines = { "< Statistics >", "" }
@@ -153,11 +251,12 @@ do
         if not user then return end
 
         local player_name = unit:getPlayerName()
-        local airtime = ExperienceManager:getAirtime(player_name, landing_time)
+        local user_key = ExperienceManager.getUserKey(unit)
+        local airtime = ExperienceManager:getAirtime(user_key, landing_time)
         local airtime_xp_bonus = fetchAirtimeBonus(airtime)
 
         -- next takeoff starts a new airtime count
-        ExperienceManager.airbone_users[player_name] = nil
+        ExperienceManager.airbone_users[user_key] = nil
 
         MissionLogger:info("USER: "..player_name .. " landed, time airborne: "..airtime..",    mission XP: "..user.unclaimed_xp .. "     , airtime bonus XP: "..airtime_xp_bonus)
 
@@ -190,16 +289,16 @@ do
         or event.id == world.event.S_EVENT_PILOT_DEAD or event.id == world.event.S_EVENT_EJECTION
         or event.id == world.event.S_EVENT_PLAYER_LEAVE_UNIT)
         and event.initiator and event.initiator.getPlayerName and event.initiator:getPlayerName() then
-            local player_name = event.initiator:getPlayerName()
+            local user_key = ExperienceManager.getUserKey(event.initiator)
             if event.id == world.event.S_EVENT_PLAYER_LEAVE_UNIT and not event.initiator:inAir() then
-                ExperienceManager:flushPlaytime(player_name, true)
-                ExperienceManager.session_tick[player_name] = nil
+                ExperienceManager:flushPlaytime(user_key, true)
+                ExperienceManager.session_tick[user_key] = nil
             elseif event.id == world.event.S_EVENT_PLAYER_LEAVE_UNIT then
-                onPlayerLost(player_name, StatTypes.AIR_LEAVES)
+                onPlayerLost(user_key, StatTypes.AIR_LEAVES)
             elseif event.id == world.event.S_EVENT_EJECTION then
-                onPlayerLost(player_name, StatTypes.EJECTIONS)
+                onPlayerLost(user_key, StatTypes.EJECTIONS)
             else
-                onPlayerLost(player_name, StatTypes.DEATHS)
+                onPlayerLost(user_key, StatTypes.DEATHS)
             end
         end
 
@@ -250,19 +349,20 @@ do
         elseif event.id == world.event.S_EVENT_TAKEOFF then
             if event.initiator and event.initiator.getPlayerName and event.initiator:getPlayerName() then
                 local player_name=event.initiator:getPlayerName()
+                local user_key = ExperienceManager.getUserKey(event.initiator)
                 -- keep take off time if the sortie hasnt ended at a friendly base
-                if not ExperienceManager.airbone_users[player_name] then
-                    ExperienceManager.airbone_users[player_name] = {
+                if not ExperienceManager.airbone_users[user_key] then
+                    ExperienceManager.airbone_users[user_key] = {
                         take_off_time = timer.getTime()
                     }
                 end
-                ExperienceManager:addStat(ExperienceManager.user_data[player_name], StatTypes.TAKEOFFS, 1)
+                ExperienceManager:addStat(ExperienceManager.user_data[user_key], StatTypes.TAKEOFFS, 1)
                 MissionLogger:info("USER: "..player_name .. " took off")
             end
         elseif event.id == world.event.S_EVENT_LAND then
             if event.initiator and event.initiator.getPlayerName and event.initiator:getPlayerName() then
 
-                ExperienceManager:addStat(ExperienceManager.user_data[event.initiator:getPlayerName()], StatTypes.LANDINGS, 1)
+                ExperienceManager:addStat(ExperienceManager.user_data[ExperienceManager.getUserKey(event.initiator)], StatTypes.LANDINGS, 1)
 
                 local unit_name = event.initiator:getName()
                 local landing_time = timer.getTime()
@@ -318,7 +418,7 @@ do
                 local player_coalition = event.initiator:getCoalition()
                 local user_airframe = event.initiator:getTypeName()
 
-                ExperienceManager.airbone_users[player_name] = nil -- no landing reward after eject
+                ExperienceManager.airbone_users[ExperienceManager.getUserKey(event.initiator)] = nil -- no landing reward after eject
                 local user = ExperienceManager:fetchUser(event.initiator)
                 if user and user.unclaimed_xp > 0 then
 
@@ -343,11 +443,13 @@ do
         if not (unit.getPlayerName and unit:getPlayerName()) then return end
 
         local user_name = unit:getPlayerName()
+        local user_key = ExperienceManager.getUserKey(unit)
         local user_id = unit:getID()
 
-        if not ExperienceManager.user_data[user_name] then
-            ExperienceManager.user_data[user_name] = {
+        if not ExperienceManager.user_data[user_key] then
+            ExperienceManager.user_data[user_key] = {
                 name = user_name,
+                ucid = (user_key ~= user_name) and user_key or nil,
                 id = user_id,
                 xp = 0,
                 unclaimed_xp = 0,
@@ -358,24 +460,23 @@ do
             }
         else
             -- Update runtime ID when player rejoins
-            ExperienceManager.user_data[user_name].id = user_id
+            ExperienceManager.user_data[user_key].id = user_id
         end
 
         -- new spawn starts a new sortie
-        ExperienceManager.airbone_users[user_name] = nil
+        ExperienceManager.airbone_users[user_key] = nil
 
         -- stats: new life, new playtime session
-        ExperienceManager:flushPlaytime(user_name)
-        ExperienceManager.session_tick[user_name] = timer.getTime()
-        ExperienceManager.session_unit[user_name] = unit:getName()
-        ExperienceManager.lost_this_life[user_name] = nil
+        ExperienceManager:flushPlaytime(user_key)
+        ExperienceManager.session_tick[user_key] = timer.getTime()
+        ExperienceManager.session_unit[user_key] = unit:getName()
+        ExperienceManager.lost_this_life[user_key] = nil
     end
 
     ---@param unit Unit
     function ExperienceManager:delUser(unit)
         if not (unit.getPlayerName and unit:getPlayerName()) then return end
-        local user_name = unit:getPlayerName()
-        ExperienceManager.user_data[user_name] = nil
+        ExperienceManager.user_data[ExperienceManager.getUserKey(unit)] = nil
     end
 
     ---@param unit Unit
@@ -384,8 +485,7 @@ do
         if not Config.reward_system.enable then return nil end
         if not unit or not unit.isExist or not unit:isExist() then return nil end
         if not (unit.getPlayerName and unit:getPlayerName()) then return nil end
-        local user_name = unit:getPlayerName()
-        return ExperienceManager.user_data[user_name]
+        return ExperienceManager.user_data[ExperienceManager.getUserKey(unit)]
     end
 
     ---@param user UserData
@@ -458,7 +558,7 @@ do
     function ExperienceManager:restoreUserData(data)
         if not Config.reward_system.enable then return end
         if not data then return end
-        -- Merge loaded data. We overwrite existing keys.
+        -- Merge loaded data. We overwrite existing keys (UCID, or player name in old saves/single player).
         local count = 0
         for playerName, userData in pairs(data) do
             ExperienceManager.user_data[playerName] = userData
