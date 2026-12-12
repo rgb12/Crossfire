@@ -335,16 +335,9 @@ do
         [coalition.side.BLUE] = false
     }
 
-    -- F10 root menus that keep their place across refreshes (#72) -------------------
-    -- DCS adds every new menu item at the bottom of the F10 list, so deleting and
-    -- re-adding "Logistics" / "Request Tasking" on each refresh reshuffled the list
-    -- and broke F10 key macros. Their root is now created once per group, and a
-    -- refresh only replaces what is inside it.
-    -- persistent_roots[gr_id][menu_type] = { path = root path, children = { child paths } }
+    -- Enforce a specific F10 commands order for macros and muscle memory
     CommandHandler.persistent_roots = {}
 
-    --- Root menu of `menu_type` for a group, created on first use, otherwise emptied
-    --- in place so it can be filled again.
     ---@param gr_id number
     ---@param menu_type string
     ---@param title string
@@ -371,7 +364,7 @@ do
         return path
     end
 
-    --- Remember a direct child of a persistent root so the next refresh removes it.
+    --- Remember a direct child of a persistent root so the next refresh removes it
     ---@param gr_id number
     ---@param menu_type string
     ---@param child_path table|nil
@@ -710,15 +703,12 @@ do
 
         if not gr or not gr.isExist or not gr:isExist() then return end
         local gr_id = gr:getID()
-        local group_name = gr:getName()
-
         local unit = gr:getUnit(1)
         if not unit or not unit:isExist() or not unit.getCoalition then
             CommandHandler.clearMenu(gr, "logistics_main")
             return
         end
 
-        -- Keep the root where it is in the F10 list and rebuild its contents (#72)
         local logistics_main_submenu = CommandHandler.resetPersistentRoot(gr_id, "logistics_main", "Logistics")
         local function addLogisticsChild(path)
             return CommandHandler.trackRootChild(gr_id, "logistics_main", path)
@@ -1085,8 +1075,6 @@ do
         -- If a timer is already running, let it handle the pending flags when it fires
         if refresh_timer then return end
 
-        -- One player's menus failing to build must not stop the others, nor leave
-        -- refresh_timer set (which would block every later refresh)
         local function refreshPlayerMenus(unit)
             if not (unit and unit:isExist()) then return end
             local gr = unit:getGroup()
@@ -1147,7 +1135,6 @@ do
             return
         end
 
-        -- Keep the root where it is in the F10 list and rebuild its contents (#72)
         local tasking_main_submenu = CommandHandler.resetPersistentRoot(gr_id, "tasking_main", "Request Tasking")
 
         local function getSideCommsTowers()
