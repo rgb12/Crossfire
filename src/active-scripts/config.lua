@@ -260,6 +260,44 @@ Config = {
             max_xp = 14,
         },
 
+        -- (table) TARCAP operations: fly cover for a friendly player operation.
+        -- Succeeds when the protected operation succeeds and the escort stayed
+        -- close enough for long enough.
+        tarcap = {
+            -- (bool)
+            enabled = true,
+            -- (table<string>) active player operations that get a TARCAP offer
+            protected_operation_types = {
+                OperationTypes.CAS,
+                OperationTypes.STRIKE,
+                OperationTypes.RECON,
+                OperationTypes.DEEP_RECON,
+                OperationTypes.CSAR,
+                OperationTypes.AIRDROP,
+                OperationTypes.DEAD,
+                OperationTypes.SEAD,
+            },
+            -- (int) (meters) the escort is in cover when within this distance of a
+            -- protected aircraft
+            escort_radius = 10*1852,
+            -- (number) share of the operation time (0-1) the escort must spend in cover
+            required_coverage = 0.6,
+            -- (int) (seconds) minimum total time in cover, so a TARCAP accepted just
+            -- before the protected operation ends does not pay out
+            min_cover_time = 3*60,
+            -- (int) (seconds) time to join up after accepting; it only counts
+            -- against the escort once spent or once in cover for the first time
+            join_up_time = 10*60,
+            -- (int) (seconds) how often the escort position is sampled
+            sample_interval = 10,
+            -- (int) (seconds) interval of the bearing/range/altitude report
+            tracker_interval = 30,
+            -- (int) XP reward range, multiplied by 100
+            min_xp = 10,
+            -- (int)
+            max_xp = 13,
+        },
+
         -- (int) (seconds) this is to set a cooldown for generating operations
         operation_refresh_time = 30,
 
@@ -531,6 +569,45 @@ Config = {
                 "F-4E-45MC",
                 "Mirage-F1CE",
                 "Mirage-F1EE",
+            },
+            -- (table<string>) the CAP list is used when this entry is missing
+            [OperationTypes.TARCAP] = {
+                "F-14BU",
+                "F-15C",
+                "F-15ESE",
+                "F-16C_50",
+                "FA-18C_hornet",
+                "M-2000C",
+                "F-14A-135-GR",
+                "F-14B",
+                "MiG-29A",
+                "JF-17",
+                "MiG-21Bis",
+                "MiG-19P",
+                "MiG-15bis",
+                "MiG-15bis_FC",
+                "F-5E-3",
+                "F-5E-3_FC",
+                "F-4E-45MC",
+                "F-86F Sabre",
+                "F-86F_FC",
+                "F-100D",
+                "Mirage-F1CE",
+                "Mirage-F1EE",
+                "P-51D",
+                "P-51D-30-NA",
+                "P-47D-30",
+                "P-47D-40",
+                "F4U-1D",
+                "F4U-1D_CW",
+                "FW-190A8",
+                "FW-190D9",
+                "Bf-109K-4",
+                "SpitfireLFMkIX",
+                "SpitfireLFMkIXCW",
+                "MosquitoFBMkVI",
+                "I-16",
+                "La-7",
             },
         },
         -- (int) maximum number of players (including leader) in a joint operation

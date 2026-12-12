@@ -39,6 +39,14 @@
 ---@field escort_launched boolean|nil
 ---@field escort_airborne boolean|nil escorted flight has taken off at least once
 ---@field escort_landed boolean|nil success recorded (landed at a friendly base, all alive)
+---@field tarcap_protected_op Operation|nil TARCAP: the player operation being covered
+---@field tarcap_start_time number|nil TARCAP: accept time
+---@field tarcap_last_sample number|nil
+---@field tarcap_last_report number|nil
+---@field tarcap_inside_time number|nil seconds spent within the escort radius
+---@field tarcap_total_time number|nil seconds counted toward the coverage share
+---@field tarcap_joined boolean|nil the escort has been within the radius at least once
+---@field tarcap_success boolean|nil success recorded (protected op done, coverage met)
 
 ---@class OperationManager
 ---@field side coalition.side
@@ -262,6 +270,16 @@ do
             return departure and departure.zone and departure.zone.point or nil
         end
 
+        -- TARCAP: the protected lead, the protected operation's target before accept.
+        if operation.type == OperationTypes.TARCAP then
+            local lead = self:getEscortedLead(operation)
+            if not lead and operation.tarcap_protected_op then
+                lead = Unit.getByName(operation.tarcap_protected_op.assigned_unit_name or "")
+            end
+            if lead and lead:isExist() then return lead:getPoint() end
+            return self:getOperationTargetPoint(operation.tarcap_protected_op)
+        end
+
         local zone_tgt = ZoneHandler.getFromName(operation.target_zone_name)
         if not zone_tgt or not zone_tgt.zone or not zone_tgt.zone.point then
             return nil
@@ -360,7 +378,7 @@ do
         local label
         if active_op.type == OperationTypes.CSAR then
             label = string.format("%s - downed pilot", active_op.operation_name)
-        elseif active_op.type == OperationTypes.ESCORT then
+        elseif active_op.type == OperationTypes.ESCORT or active_op.type == OperationTypes.TARCAP then
             label = string.format("%s (position at %s)", active_op.operation_name, formatClock(timer.getAbsTime()))
         else
             label = string.format("%s - %s", active_op.operation_name, active_op.type)
@@ -403,6 +421,18 @@ do
                 activeOpHeader(active_mission),
                 self:formatEscortBriefing(active_mission),
                 briefRow("SITUATION", self:formatEscortStatus(active_mission, unit)),
+                formatObjectives(active_mission))
+            trigger.action.outTextForUnit(unit_id, outtxt, 60)
+            trigger.action.outSoundForUnit(unit_id, "radio_txrx.ogg")
+            return
+        end
+
+        if active_mission.type == OperationTypes.TARCAP then
+            local outtxt = string.format("%s\n\n%s\n\n%s\n%s\n\n%s",
+                activeOpHeader(active_mission),
+                self:formatTarcapBriefing(active_mission),
+                briefRow("SITUATION", self:formatEscortStatus(active_mission, unit)),
+                self:formatTarcapCover(active_mission, unit),
                 formatObjectives(active_mission))
             trigger.action.outTextForUnit(unit_id, outtxt, 60)
             trigger.action.outSoundForUnit(unit_id, "radio_txrx.ogg")
@@ -831,8 +861,10 @@ do
             -- If this zone is now Active (taken by a player), remove it from Available.
             if self:isZoneActive(op.target_zone_name) then
                 remove_op = true
-            elseif op.type ~= OperationTypes.CSAR and op.type ~= OperationTypes.ESCORT then
-                -- ESCORT offers follow the dispatcher queue instead (syncEscortOperations)
+            elseif op.type ~= OperationTypes.CSAR and op.type ~= OperationTypes.ESCORT
+            and op.type ~= OperationTypes.TARCAP then
+                -- ESCORT/TARCAP offers follow the dispatcher queue and player ops instead
+                -- (syncEscortOperations / syncTarcapOperations)
                 local zone = ZoneHandler.getFromName(op.target_zone_name)
                 if not zone then
                     remove_op = true
@@ -2220,7 +2252,8 @@ do
 
         local escorted_op = op.escorted_op_code and self:findActiveOperationByCode(op.escorted_op_code)
         if not escorted_op or escorted_op.type == OperationTypes.ESCORT
-        or escorted_op.status ~= OperationStatus.ACTIVE then
+        or escorted_op.status ~= OperationStatus.ACTIVE
+        or self:isTarcapOffered(escorted_op) then
             return false
         end
         local unit_names, player_names = self:getOperationPlayerUnits(escorted_op)
@@ -2265,7 +2298,8 @@ do
             if active_op.type ~= OperationTypes.ESCORT
             and active_op.status == OperationStatus.ACTIVE
             and not offered["PLAYER:" .. tostring(active_op.code)]
-            and self:isEscortableTaskType(active_op.type) then
+            and self:isEscortableTaskType(active_op.type)
+            and not self:isTarcapOffered(active_op) then
                 local op = self:createESCORTOperationForPlayers(active_op)
                 if op then
                     table.insert(self.available_operations, op)
@@ -2417,7 +2451,7 @@ do
                 table.remove(self.active_operations, i)
             end
         end
-        MissionLogger:info(string.format("[ESCORT] %s (%s) failed: %s", op.operation_name, op.escort_label or "?", reason))
+        MissionLogger:info(string.format("[%s] %s (%s) failed: %s", string.upper(tostring(op.type)), op.operation_name, op.escort_label or "?", reason))
     end
 
     ---Reports bearing/range/altitude to every escort every tracker_interval seconds.
@@ -2511,12 +2545,332 @@ do
                 else
                     self:failEscortOperation(op, "escorted aircraft lost")
                 end
+            elseif op and op.type == OperationTypes.TARCAP and not op.tarcap_success
+            and (escort_loss_events[id] or id == world.event.S_EVENT_PLAYER_LEAVE_UNIT)
+            and utils.tableContains(op.escorted_unit_names or {}, unit_name)
+            and not (op.tarcap_protected_op and op.tarcap_protected_op.status == OperationStatus.COMPLETED) then
+                -- Once the protected op is completed the tracker settles the result
+                if id == world.event.S_EVENT_PLAYER_LEAVE_UNIT then
+                    self:failEscortOperation(op, "protected pilot left the aircraft")
+                else
+                    self:failEscortOperation(op, "protected aircraft lost")
+                end
             end
         end
 
         -- Rewards are handed out by the regular objective check
         if completed then
             self:checkObjectives()
+        end
+    end
+
+    local default_tarcap_protected_types = {
+        OperationTypes.CAS, OperationTypes.STRIKE, OperationTypes.RECON, OperationTypes.DEEP_RECON,
+        OperationTypes.CSAR, OperationTypes.AIRDROP, OperationTypes.DEAD, OperationTypes.SEAD,
+    }
+
+    ---TARCAP settings; the block may be missing from an older external config.json.
+    ---@return table
+    local function tarcapConfig()
+        return (Config.operations and Config.operations.tarcap) or {}
+    end
+
+    ---Target as players may see it (RECON targets stay undisclosed, as in the offer list).
+    ---@param op Operation
+    ---@return string
+    local function tarcapTargetName(op)
+        if op.type == OperationTypes.RECON or op.type == OperationTypes.DEEP_RECON then
+            return "Undiscovered Location"
+        elseif op.type == OperationTypes.CSAR then
+            return "Emergency Rescue"
+        end
+        return op.target_zone_name or "unknown"
+    end
+
+    ---@param protected_op Operation
+    ---@param player_names string[]
+    ---@return string e.g. "TARCAP - CAS Iron Sabre (Viper; Hawk)"
+    local function tarcapLabel(protected_op, player_names)
+        return string.format("TARCAP - %s %s (%s)", protected_op.type, protected_op.operation_name,
+            table.concat(player_names, "; "))
+    end
+
+    ---Share (0-1) of the counted time the escort spent in cover.
+    ---@param op Operation
+    ---@return number
+    local function tarcapCoverage(op)
+        local total = op.tarcap_total_time or 0
+        if total <= 0 then return op.tarcap_joined and 1 or 0 end
+        return math.min(1, (op.tarcap_inside_time or 0) / total)
+    end
+
+    ---@param op Operation
+    ---@return boolean
+    function OperationManager:isTarcapProtectable(op)
+        if not op or op.type == OperationTypes.TARCAP or op.type == OperationTypes.ESCORT then return false end
+        return utils.tableContains(tarcapConfig().protected_operation_types or default_tarcap_protected_types, op.type)
+    end
+
+    ---Player ops covered by a TARCAP offer get no player ESCORT offer, so the list
+    ---does not carry two escort entries per op.
+    ---@param op Operation
+    ---@return boolean
+    function OperationManager:isTarcapOffered(op)
+        return tarcapConfig().enabled ~= false and self:isTarcapProtectable(op)
+    end
+
+    ---@param protected_op Operation
+    ---@return Operation|nil
+    function OperationManager:createTARCAPOperation(protected_op)
+        local _, player_names = self:getOperationPlayerUnits(protected_op)
+        if #player_names == 0 then return nil end
+        local cfg = tarcapConfig()
+        local name_index = math.random(#operations_name)
+        if operations_name[name_index] == protected_op.operation_name then
+            name_index = (name_index % #operations_name) + 1
+        end
+        ---@type Operation
+        local op = {
+            type = OperationTypes.TARCAP,
+            code = self:createOperationCode(),
+            status = OperationStatus.AVAILABLE,
+            xp_reward = math.random(cfg.min_xp or 10, cfg.max_xp or 13) * 100,
+            -- Not a zone name: a real one would block new offers on the protected target
+            target_zone_name = "TARCAP",
+            operation_name = operations_name[name_index],
+            escort_label = tarcapLabel(protected_op, player_names),
+            is_joint_op = true,
+            joint_op_leader_id = nil,
+            joint_op_leader_name = nil,
+            joint_op_members = {},
+            joint_op_join_code = nil,
+            tarcap_protected_op = protected_op,
+            objectives = {
+                {
+                    description = string.format("Stay within %d NM of the %s flight for %d%% of the operation until it succeeds.",
+                        math.floor(mist.utils.metersToNM(cfg.escort_radius or 18520) + 0.5), protected_op.type,
+                        math.floor((cfg.required_coverage or 0.6) * 100 + 0.5)),
+                    completed = false,
+                    -- Success is recorded by the tracker once the protected operation completed
+                    check = function(_, _, o)
+                        return o.tarcap_success == true
+                    end
+                }
+            },
+        }
+        return op
+    end
+
+    ---Is the protected operation of a TARCAP offer still running?
+    ---@param op Operation
+    ---@return boolean
+    function OperationManager:isTarcapOfferValid(op)
+        local protected_op = op.tarcap_protected_op
+        if not protected_op or protected_op.status ~= OperationStatus.ACTIVE
+        or not self:isOperationActive(protected_op) then
+            return false
+        end
+        local _, player_names = self:getOperationPlayerUnits(protected_op)
+        if #player_names == 0 then return false end
+        -- Joint members may have joined since the offer was made
+        op.escort_label = tarcapLabel(protected_op, player_names)
+        return true
+    end
+
+    ---One TARCAP offer per active protectable player operation.
+    function OperationManager:syncTarcapOperations()
+        local enabled = tarcapConfig().enabled ~= false
+        for i = #self.available_operations, 1, -1 do
+            local op = self.available_operations[i]
+            if op.type == OperationTypes.TARCAP and (not enabled or not self:isTarcapOfferValid(op)) then
+                table.remove(self.available_operations, i)
+            end
+        end
+        if not enabled then return end
+
+        local covered = {}
+        for _, op in ipairs(self.available_operations) do
+            if op.type == OperationTypes.TARCAP and op.tarcap_protected_op then covered[op.tarcap_protected_op] = true end
+        end
+        for _, op in ipairs(self.active_operations) do
+            if op.type == OperationTypes.TARCAP and op.tarcap_protected_op then covered[op.tarcap_protected_op] = true end
+        end
+
+        for _, active_op in ipairs(self.active_operations) do
+            if active_op.status == OperationStatus.ACTIVE and not covered[active_op]
+            and self:isTarcapProtectable(active_op) then
+                local op = self:createTARCAPOperation(active_op)
+                if op then
+                    table.insert(self.available_operations, op)
+                end
+            end
+        end
+    end
+
+    ---@param op Operation
+    ---@return string
+    function OperationManager:formatTarcapBriefing(op)
+        local cfg = tarcapConfig()
+        local protected_op = op.tarcap_protected_op
+        local player_names = {}
+        if protected_op then
+            local _, names = self:getOperationPlayerUnits(protected_op)
+            player_names = names
+        end
+        local lines = {
+            briefRow("Protect", protected_op and (protected_op.type .. " " .. protected_op.operation_name) or "unknown"),
+            briefRow("Flight", #player_names > 0 and table.concat(player_names, "; ") or "no contact"),
+            briefRow("Target", protected_op and tarcapTargetName(protected_op) or "unknown"),
+            briefRow("Cover", string.format("within %d NM for %d%% of the operation",
+                math.floor(mist.utils.metersToNM(cfg.escort_radius or 18520) + 0.5),
+                math.floor((cfg.required_coverage or 0.6) * 100 + 0.5))),
+        }
+        return table.concat(lines, "\n")
+    end
+
+    ---Is this escort within the radius of any protected aircraft?
+    ---@param op Operation
+    ---@param unit Unit
+    ---@return boolean
+    function OperationManager:isInTarcapCover(op, unit)
+        -- An escort sitting on the ramp is not covering anyone
+        if not unit:inAir() then return false end
+        local radius = tarcapConfig().escort_radius or 18520
+        local pos = unit:getPoint()
+        for _, unit_name in ipairs(op.escorted_unit_names or {}) do
+            local protected_unit = Unit.getByName(unit_name)
+            if protected_unit and protected_unit:isExist() and protected_unit:inAir()
+            and mist.utils.get2DDist(pos, protected_unit:getPoint()) <= radius then
+                return true
+            end
+        end
+        return false
+    end
+
+    ---@param op Operation
+    ---@param unit Unit escort
+    ---@param in_cover boolean|nil already computed by the caller
+    ---@return string
+    function OperationManager:formatTarcapCover(op, unit, in_cover)
+        local cfg = tarcapConfig()
+        if in_cover == nil then in_cover = self:isInTarcapCover(op, unit) end
+        local share = "awaiting join-up"
+        if op.tarcap_joined or (op.tarcap_total_time or 0) > 0 then
+            share = string.format("%d%% (need %d%%)", math.floor(tarcapCoverage(op) * 100),
+                math.floor((cfg.required_coverage or 0.6) * 100 + 0.5))
+        end
+        return briefRow("COVER", string.format("Within %d NM: %s | Coverage %s",
+            math.floor(mist.utils.metersToNM(cfg.escort_radius or 18520) + 0.5), in_cover and "YES" or "NO", share))
+    end
+
+    ---Accepting a TARCAP: snapshot the protected pilots and start the tracker.
+    ---@param op Operation
+    function OperationManager:activateTarcap(op)
+        local protected_op = op.tarcap_protected_op
+        op.escorted_unit_names = protected_op and (self:getOperationPlayerUnits(protected_op)) or {}
+        if #op.escorted_unit_names == 0 then
+            self:failEscortOperation(op, "protected pilots no longer flying")
+            return
+        end
+        local now = timer.getTime()
+        op.tarcap_start_time = now
+        op.tarcap_last_sample = now
+        op.tarcap_last_report = now
+        op.tarcap_inside_time = 0
+        op.tarcap_total_time = 0
+        op.tarcap_joined = false
+        self:startTarcapTracker(op)
+    end
+
+    ---Samples cover every sample_interval, reports every tracker_interval seconds.
+    ---@param op Operation
+    function OperationManager:startTarcapTracker(op)
+        local interval = math.max(tarcapConfig().sample_interval or 10, 5)
+        timer.scheduleFunction(function(_, time)
+            if MISSION_ENDED == true then return nil end
+            if op.tarcap_success or not self:isOperationActive(op) then return nil end
+            self:tarcapTrackerTick(op)
+            if op.tarcap_success or not self:isOperationActive(op) then return nil end
+            return time + interval
+        end, nil, timer.getTime() + interval)
+    end
+
+    ---@param op Operation
+    function OperationManager:tarcapTrackerTick(op)
+        local cfg = tarcapConfig()
+        local protected_op = op.tarcap_protected_op
+        local now = timer.getTime()
+        if not protected_op then
+            self:failEscortOperation(op, "protected operation not found")
+            return
+        end
+
+        -- Follow joint members joining or leaving the protected operation
+        if self:isOperationActive(protected_op) then
+            local unit_names = self:getOperationPlayerUnits(protected_op)
+            if #unit_names > 0 then op.escorted_unit_names = unit_names end
+        end
+
+        local in_cover = {}
+        local any_in_cover = false
+        self:forEachParticipant(op, function(unit_id, unit)
+            in_cover[unit_id] = self:isInTarcapCover(op, unit)
+            any_in_cover = any_in_cover or in_cover[unit_id]
+        end)
+
+        -- Start-up and taxi of the protected flight count neither way
+        local protected_airborne = false
+        for _, unit_name in ipairs(op.escorted_unit_names or {}) do
+            local protected_unit = Unit.getByName(unit_name)
+            if protected_unit and protected_unit:isExist() and protected_unit:inAir() then
+                protected_airborne = true
+                break
+            end
+        end
+
+        -- Time before the first join-up only counts once join_up_time is spent
+        local dt = now - (op.tarcap_last_sample or now)
+        op.tarcap_last_sample = now
+        if not protected_airborne then
+            -- Keep the join-up window open while the protected flight is on the ground
+            if not op.tarcap_joined then op.tarcap_start_time = (op.tarcap_start_time or now) + dt end
+        elseif any_in_cover then
+            op.tarcap_joined = true
+            op.tarcap_inside_time = (op.tarcap_inside_time or 0) + dt
+            op.tarcap_total_time = (op.tarcap_total_time or 0) + dt
+        elseif op.tarcap_joined or now - (op.tarcap_start_time or now) > (cfg.join_up_time or 600) then
+            op.tarcap_total_time = (op.tarcap_total_time or 0) + dt
+        end
+
+        if protected_op.status == OperationStatus.COMPLETED then
+            local coverage = tarcapCoverage(op)
+            local inside = op.tarcap_inside_time or 0
+            if coverage >= (cfg.required_coverage or 0.6) and inside >= (cfg.min_cover_time or 180) then
+                op.tarcap_success = true
+                MissionLogger:info(string.format("[TARCAP] %s (%s) succeeded, coverage %d%%",
+                    op.operation_name, op.escort_label or "?", math.floor(coverage * 100)))
+                -- Rewards are handed out by the regular objective check
+                self:checkObjectives()
+            else
+                self:failEscortOperation(op, string.format("escort coverage too low (%d%%, %d min in cover)",
+                    math.floor(coverage * 100), math.floor(inside / 60)))
+            end
+            return
+        end
+
+        -- Failed, cancelled or abandoned: removed from the active list without completing
+        if not self:isOperationActive(protected_op) then
+            self:failEscortOperation(op, "protected operation " .. tostring(protected_op.operation_name) .. " failed")
+            return
+        end
+
+        if now - (op.tarcap_last_report or 0) >= (cfg.tracker_interval or 30) - 1 then
+            op.tarcap_last_report = now
+            self:forEachParticipant(op, function(unit_id, unit)
+                trigger.action.outTextForUnit(unit_id, op.operation_name .. "\n"
+                    .. briefRow("SITUATION", self:formatEscortStatus(op, unit)) .. "\n"
+                    .. self:formatTarcapCover(op, unit, in_cover[unit_id]), 10)
+            end)
         end
     end
 
@@ -2528,6 +2882,7 @@ do
         self:generateOperations()
         -- Not behind the generation cooldown: escort offers follow the dispatcher queue
         self:syncEscortOperations()
+        self:syncTarcapOperations()
 
         ---@type Operation[]
         local unit_supported_operations = {}
@@ -2541,7 +2896,7 @@ do
         local ordered_ops = {}
         for _, op in ipairs(self.available_operations) do
             local point
-            if op.type == OperationTypes.ESCORT then
+            if op.type == OperationTypes.ESCORT or op.type == OperationTypes.TARCAP then
                 point = self:getOperationTargetPoint(op)
             else
                 local zone = ZoneHandler.getFromName(op.target_zone_name)
@@ -2568,10 +2923,15 @@ do
             end
 
             -- Check if there's a filter for this operation type, if not allow it
-            if Config.operations.aircraft_filter and Config.operations.aircraft_filter[op.type] then
+            local type_filter = Config.operations.aircraft_filter and Config.operations.aircraft_filter[op.type]
+            if not type_filter and op.type == OperationTypes.TARCAP and Config.operations.aircraft_filter then
+                -- Older config files have no TARCAP entry: fall back to the CAP fighters
+                type_filter = Config.operations.aircraft_filter[OperationTypes.CAP]
+            end
+            if type_filter then
                 -- Filter exists for this operation type, check if unit type is in the list
                 is_allowed = false
-                for _, allowed_type in ipairs(Config.operations.aircraft_filter[op.type]) do
+                for _, allowed_type in ipairs(type_filter) do
                     if unit_type == allowed_type then
                         is_allowed = true
                         break
@@ -2579,6 +2939,13 @@ do
                 end
             end
             -- If no filter exists for this operation type, all aircraft are allowed (is_allowed remains true)
+
+            -- Do not offer pilots a TARCAP over their own operation
+            local protected_op = op.type == OperationTypes.TARCAP and op.tarcap_protected_op
+            if protected_op and (protected_op.assigned_player_id == unit_id
+            or (protected_op.joint_op_members and protected_op.joint_op_members[unit_id])) then
+                is_allowed = false
+            end
 
             if is_allowed then
                 table.insert(unit_supported_operations, op)
@@ -2599,7 +2966,8 @@ do
                 break
             end
 
-            local display_key = (op.type == OperationTypes.ESCORT) and (op.escort_label or op.operation_name) or op.type
+            local display_key = (op.type == OperationTypes.ESCORT or op.type == OperationTypes.TARCAP)
+                and (op.escort_label or op.operation_name) or op.type
             if show_joint_op_only and not op.is_joint_op then
                 -- Skip non-joint operations if filtering for joint ops only
             elseif not utils.tableContains(operation_types_displayed, display_key) then
@@ -2609,6 +2977,12 @@ do
                     outtext = outtext .. "\n\n " .. (op.escort_label or "Escort")
                     outtext = outtext .. "\n - Escort " .. subject
                         .. " until it lands at a friendly airbase with every aircraft intact."
+                elseif op.type == OperationTypes.TARCAP then
+                    local target = op.tarcap_protected_op and tarcapTargetName(op.tarcap_protected_op) or "unknown"
+                    outtext = outtext .. "\n\n " .. (op.escort_label or "TARCAP") .. " - " .. target
+                    for _, obj in ipairs(op.objectives) do
+                        outtext = outtext .. "\n - " .. obj.description
+                    end
                 else
                     local tgt_zone = op.target_zone_name
                     if op.type == OperationTypes.RECON or op.type == OperationTypes.DEEP_RECON then
@@ -2979,6 +3353,13 @@ do
             return
         end
 
+        if accepted_mission.type == OperationTypes.TARCAP and not self:isTarcapOfferValid(accepted_mission) then
+            trigger.action.outTextForUnit(unit_id, "Operation Aborted: the protected operation is no longer active.", 10)
+            trigger.action.outSoundForUnit(unit_id, "radio_txrx.ogg")
+            table.remove(self.available_operations, mission_index)
+            return
+        end
+
         if accepted_mission.type == OperationTypes.STRATEGIC_AIRLIFT then
             if not ctld or not ctld.getAircraftLimit then
                 trigger.action.outTextForUnit(unit_id, "Strategic Airlift unavailable: CTLD is not initialized.", 10)
@@ -3018,7 +3399,7 @@ do
 
         -- For CSAR operations, handle differently
         local zone_tgt = nil
-        if accepted_mission.type == OperationTypes.ESCORT then
+        if accepted_mission.type == OperationTypes.ESCORT or accepted_mission.type == OperationTypes.TARCAP then
             -- No target zone: the escorted flight is the objective
         elseif accepted_mission.type == OperationTypes.CSAR then
             -- CSAR doesn't need a zone, it uses pilot_position
@@ -3105,6 +3486,9 @@ do
             self:activateEscort(accepted_mission)
             -- activateEscort fails the op when the escorted flight vanished meanwhile
             if not self:isOperationActive(accepted_mission) then return end
+        elseif accepted_mission.type == OperationTypes.TARCAP then
+            self:activateTarcap(accepted_mission)
+            if not self:isOperationActive(accepted_mission) then return end
         end
 
         local outtxt = string.format("\n%s Operation %s Initiated", accepted_mission.type, accepted_mission.operation_name)
@@ -3121,6 +3505,17 @@ do
                     mist.tostringLL(lat, lon, 4), mist.tostringLL(lat, lon, 4, true), mist.tostringMGRS(mgrs, 4))
             end
             outtxt = outtxt .. "\n\nBearing, range and altitude to the escorted lead are transmitted once it has launched."
+        elseif accepted_mission.type == OperationTypes.TARCAP then
+            outtxt = outtxt .. "\n\n" .. self:formatTarcapBriefing(accepted_mission)
+            local lead_point = self:getOperationTargetPoint(accepted_mission)
+            if lead_point then
+                local lat, lon = coord.LOtoLL(lead_point)
+                local mgrs = coord.LLtoMGRS(lat, lon)
+                outtxt = outtxt .. string.format("\n\nProtected lead position\n%s\n%s\nMGRS: %s",
+                    mist.tostringLL(lat, lon, 4), mist.tostringLL(lat, lon, 4, true), mist.tostringMGRS(mgrs, 4))
+            end
+            outtxt = outtxt .. string.format("\n\nBearing, range and altitude to the protected lead are transmitted every %d seconds.",
+                tarcapConfig().tracker_interval or 30)
         -- Handle CSAR-specific activation
         elseif accepted_mission.type == OperationTypes.CSAR then
             -- Spawn smoke at pilot location
