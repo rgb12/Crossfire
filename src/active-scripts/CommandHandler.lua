@@ -1156,6 +1156,26 @@ do
             return source_airbase
         end
 
+        --- Finds the closest friendly airbase to the target with an intact ammo depot and enough supplies.
+        ---@param to_zone ZoneHandler|nil
+        ---@param required_supplies number
+        ---@return ZoneHandler|nil
+        local function closestSuppliedAirbase(to_zone, required_supplies)
+            if not (to_zone and to_zone.zone) then return nil end
+            local closest, closest_dist = nil, math.huge
+            for _, zone in ipairs(zones) do
+                if zone.zone_type == ZoneTypes.AIRBASE and zone.side == side
+                and suppliesZoneHasAmmoDepot(zone)
+                and (zone.local_supplies or 0) >= required_supplies then
+                    local dist = mist.utils.get2DDist(to_zone.zone.point, zone.zone.point)
+                    if dist < closest_dist then
+                        closest, closest_dist = zone, dist
+                    end
+                end
+            end
+            return closest
+        end
+
         ---@param unit Unit
         ---@param ai_task_type AITaskTypes
         ---@return boolean
@@ -1232,14 +1252,14 @@ do
                 return
             end
 
-            local supply_zone = resolveAirbaseSupplyZone(to_zone, AITaskTypes.CAS)
+            local cost = Config.supplies.tasking_costs.NAVAL_STRIKE
+            local supply_zone = closestSuppliedAirbase(to_zone, cost)
             if not supply_zone then
-                trigger.action.outTextForGroup(gr_id, "Request rejected, no coalition airbase has enough supplies to fulfill this request.", 10)
+                trigger.action.outTextForGroup(gr_id, "Request rejected, no coalition airbase has " .. cost .. " supplies.", 10)
                 trigger.action.outSoundForGroup(gr_id, "Radio squelch.ogg")
                 return
             end
-            if not checkRankRequirement(u, AITaskTypes.CAS) then return end
-            if not checkSupplies(u, Config.supplies.tasking_costs.NAVAL_STRIKE, supply_zone) then return end
+            if not checkSupplies(u, cost, supply_zone) then return end
 
             local ship_unit = Unit.getByName(attack_ship_name)
             if not (ship_unit and ship_unit.isExist and ship_unit:isExist()) then
@@ -1248,8 +1268,13 @@ do
                 return
             end
 
-            deductSupplies(u, Config.supplies.tasking_costs.NAVAL_STRIKE, supply_zone)
-            TaskManager:requestNavalStrike(to_zone,ship_unit)
+            if TaskManager:requestNavalStrike(to_zone, ship_unit) then
+                deductSupplies(u, cost, supply_zone)
+                trigger.action.outTextForGroup(gr_id, cost .. " supplies used from " .. supply_zone.name .. ".", 10)
+            else
+                trigger.action.outTextForGroup(gr_id, "Request rejected, naval strike could not be launched at " .. to_zone.name .. ", no supplies used.", 10)
+                trigger.action.outSoundForGroup(gr_id, "Radio squelch.ogg")
+            end
         end
 
         local function executeAWACSRequest(u)

@@ -1382,7 +1382,7 @@ do
 
         utils.shuffleTable(target_points)
 
-        for i = 1, math.min(salvo_size, #target_points) do
+        for i = 1, salvo_size do
             timer.scheduleFunction(function()
                 local ship = Unit.getByName(ship_name)
                 if not (ship and ship:isExist()) then return end
@@ -1393,7 +1393,7 @@ do
                 local fire_task = {
                     id = 'FireAtPoint',
                     params = {
-                        point = target_points[i],
+                        point = target_points[(i - 1) % #target_points + 1],
                         radius = 10,
                         expendQty = 1,
                         expendQtyEnabled = true,
@@ -1405,7 +1405,7 @@ do
                 ctrl:pushTask(fire_task)
 
                 MissionLogger:info("Naval strike " .. ship_name .. " launched BGM at " .. to_zone.name .. " (" .. i .. "/" .. salvo_size .. ").")
-            end, {}, timer.getTime() + ((i - 1) * launch_interval_seconds))
+            end, {}, timer.getTime() + (i * launch_interval_seconds))
         end
 
         trigger.action.outTextForCoalition(coalition_side,"Naval strike initiated, designated area: " .. to_zone.name .. ".", 8)
