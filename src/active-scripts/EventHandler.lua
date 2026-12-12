@@ -303,8 +303,8 @@ function ev:onEvent(event)
                         timer.scheduleFunction(function ()
                             ev.heli_captures[unit_name] = nil
 
-                            -- The zone is only taken if the helicopter held position until the
-                            -- troops were in, and nobody else took the zone meanwhile
+                            -- Check if the helicopter held position until the
+                            -- troops were in and nobody else took the zone meanwhile
                             local unit_check = Unit.getByName(unit_name)
                             if not (unit_check and unit_check:isExist() and unit_check:getLife() > 0) then return end
                             if unit_check:getPlayerName() ~= player_name then return end
