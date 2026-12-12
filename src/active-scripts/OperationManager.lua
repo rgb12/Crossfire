@@ -2252,7 +2252,8 @@ do
 
         local escorted_op = op.escorted_op_code and self:findActiveOperationByCode(op.escorted_op_code)
         if not escorted_op or escorted_op.type == OperationTypes.ESCORT
-        or escorted_op.status ~= OperationStatus.ACTIVE then
+        or escorted_op.status ~= OperationStatus.ACTIVE
+        or self:isTarcapOffered(escorted_op) then
             return false
         end
         local unit_names, player_names = self:getOperationPlayerUnits(escorted_op)
@@ -2297,7 +2298,8 @@ do
             if active_op.type ~= OperationTypes.ESCORT
             and active_op.status == OperationStatus.ACTIVE
             and not offered["PLAYER:" .. tostring(active_op.code)]
-            and self:isEscortableTaskType(active_op.type) then
+            and self:isEscortableTaskType(active_op.type)
+            and not self:isTarcapOffered(active_op) then
                 local op = self:createESCORTOperationForPlayers(active_op)
                 if op then
                     table.insert(self.available_operations, op)
@@ -2609,6 +2611,14 @@ do
         return utils.tableContains(tarcapConfig().protected_operation_types or default_tarcap_protected_types, op.type)
     end
 
+    ---Player ops covered by a TARCAP offer get no player ESCORT offer, so the list
+    ---does not carry two escort entries per op.
+    ---@param op Operation
+    ---@return boolean
+    function OperationManager:isTarcapOffered(op)
+        return tarcapConfig().enabled ~= false and self:isTarcapProtectable(op)
+    end
+
     ---@param protected_op Operation
     ---@return Operation|nil
     function OperationManager:createTARCAPOperation(protected_op)
@@ -2723,11 +2733,13 @@ do
     ---@param unit Unit
     ---@return boolean
     function OperationManager:isInTarcapCover(op, unit)
+        -- An escort sitting on the ramp is not covering anyone
+        if not unit:inAir() then return false end
         local radius = tarcapConfig().escort_radius or 18520
         local pos = unit:getPoint()
         for _, unit_name in ipairs(op.escorted_unit_names or {}) do
             local protected_unit = Unit.getByName(unit_name)
-            if protected_unit and protected_unit:isExist()
+            if protected_unit and protected_unit:isExist() and protected_unit:inAir()
             and mist.utils.get2DDist(pos, protected_unit:getPoint()) <= radius then
                 return true
             end
@@ -2806,10 +2818,23 @@ do
             any_in_cover = any_in_cover or in_cover[unit_id]
         end)
 
+        -- Start-up and taxi of the protected flight count neither way
+        local protected_airborne = false
+        for _, unit_name in ipairs(op.escorted_unit_names or {}) do
+            local protected_unit = Unit.getByName(unit_name)
+            if protected_unit and protected_unit:isExist() and protected_unit:inAir() then
+                protected_airborne = true
+                break
+            end
+        end
+
         -- Time before the first join-up only counts once join_up_time is spent
         local dt = now - (op.tarcap_last_sample or now)
         op.tarcap_last_sample = now
-        if any_in_cover then
+        if not protected_airborne then
+            -- Keep the join-up window open while the protected flight is on the ground
+            if not op.tarcap_joined then op.tarcap_start_time = (op.tarcap_start_time or now) + dt end
+        elseif any_in_cover then
             op.tarcap_joined = true
             op.tarcap_inside_time = (op.tarcap_inside_time or 0) + dt
             op.tarcap_total_time = (op.tarcap_total_time or 0) + dt
