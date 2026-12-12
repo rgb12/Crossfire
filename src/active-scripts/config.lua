@@ -592,6 +592,27 @@ Config = {
     -- (int) (%) for every minute
     reinforcement_chance = 2,
 
+    -- (table) AI reinforcement helicopters/convoys when the map has several
+    -- separate frontlines. Targets on a front with no reinforcement inbound are
+    -- served first, so every front gets reinforced.
+    ai_reinforcement = {
+        -- (int) max AI reinforcements active at once per coalition with a single
+        -- front. With several fronts the limit rises to one per front, up to
+        -- max_active_upper_bound.
+        max_active = 2,
+        -- (int) hard upper limit of active AI reinforcements per coalition, whatever
+        -- the number of fronts
+        max_active_upper_bound = 4,
+        -- (int) (meters) a logistics zone only sends a reinforcement to a target
+        -- within this distance, 0 = no limit (convoys are always limited by
+        -- capture_convoy_range)
+        max_source_distance = 0,
+        -- (int) (meters) frontline segments closer than this are part of the same
+        -- front; farther apart they are separate fronts. 0 = use
+        -- frontline_contact_range
+        front_join_distance = 0,
+    },
+
     -- (int) (seconds) periodic resupply aircraft time interval
     std_resupply_time = 45*60,
     -- (bool) enables/disables random resupply types, if disabled only INITIAL
