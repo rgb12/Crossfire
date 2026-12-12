@@ -542,6 +542,28 @@ Config = {
     -- command is 12-discover
     jupiter_password = "",
 
+    -- (table) server diagnostics written to dcs.log. Timing needs "os" de-sanitized in
+    -- MissionScripting.lua (for os.clock), without it calls are counted but not timed
+    diagnostics = {
+        -- (bool) enables/disables diagnostics, has authority over everything below in
+        -- this section. When off, timer.scheduleFunction and world.addEventHandler are not touched
+        enable = true,
+        -- (int) (seconds) interval between two status lines in dcs.log (units per side,
+        -- aircraft, statics, script memory, weapons in the air, busiest timers and handlers)
+        interval = 60,
+        -- (bool) count and time every timer and event handler, for the status line and the
+        -- Jupiter "-profile" report ("-profile reset" zeroes it). Costs two clock reads per call.
+        -- MIST's own 0.01 s main loop (and what mist.scheduleFunction runs) is not timed
+        timing = true,
+        -- (int) number of entries listed in the "-profile" report
+        top_n = 20,
+        -- (bool) periodically log the biggest tables the scripts hold and how much they grew,
+        -- to find memory leaks. Walks every table in small slices, leave off unless needed
+        census = false,
+        -- (int) (seconds) interval between two censuses
+        census_interval = 15*60,
+    },
+
     -- (bool) prevents or not air spawns for players
     allow_air_spawn = true,
     -- (bool) enables/disables the slot blocker system to prevent players spawning

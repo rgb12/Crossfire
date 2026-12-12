@@ -264,6 +264,12 @@ function Jupiter:onEvent(event)
             TheatreCommander:tick_5m()
             TheatreCommander:tick_10m()
             cmd_executed = true
+        elseif command == "-profile" then
+            -- Timing report of timers and event handlers (Diagnostics.lua); "-profile reset" zeroes it
+            if Diagnostics and Diagnostics.markCommand then
+                Diagnostics.markCommand(param1)
+                cmd_executed = true
+            end
         elseif command == "-eras" then
             trigger.action.outText("Jupiter: selected eras are "..mist.utils.tableShow(Config.era_system.eras_selected), 5)
             cmd_executed = true
