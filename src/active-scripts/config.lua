@@ -1269,6 +1269,20 @@ Config = {
         alert_radius = 5000,
     },
 
+    -- (table) C-130J airdrop: vehicle and SAM crates dropped from the ramp in flight unpack on their own once landed
+    c130_airdrop = {
+        -- (bool) enables automatic unpacking of airdropped crates (manual unpacking keeps working either way)
+        enabled = true,
+        -- (int) (seconds) time a dropped crate must rest on the ground before it unpacks
+        unpack_delay = 45,
+        -- (int) (meters) crates landed within this distance of each other are unpacked together (multi-crate units, SAM systems)
+        gather_radius = 150,
+        -- (int) (meters) unpacked combat vehicles attack the nearest enemy ground units or discovered enemy zone within this distance, otherwise hold position
+        attack_radius = 5000,
+        -- (bool) also announce the deployment to the whole coalition (the dropping crew is always told)
+        notify_coalition = true,
+    },
+
     -- (table) Infantry squads
     squads = {
         -- (bool) master for the infantry squad system

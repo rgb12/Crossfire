@@ -783,6 +783,10 @@ function ctld.initF10RadioMenu(group)
     local unit = group:getUnit(1)
     if not unit then return end
 
+    if ctld.isDynamicCargoCapable(unit) then
+        ctld.ensureAirdropTicker()
+    end
+
     local aircraft_limit = ctld.getAircraftLimit(unit)
     if aircraft_limit then
         local root_menu = missionCommands.addSubMenuForGroup(gr_id, "CTLD", nil)
@@ -2708,4 +2712,538 @@ function ctld.isSupplyCrate(object_name)
         return false
     end
     return string.find(cleaned, CargoCrates.SUPPLY_CRATE, 1, true) ~= nil
+end
+
+--------------------------------------------------------------------------------
+-- C-130J airdrop: crates dropped from the ramp unpack on their own once landed
+--------------------------------------------------------------------------------
+-- Detection: every few seconds the cargo bay of each airborne player C-130J is scanned
+-- for packed vehicle/SAM crates. A tracked crate that is no longer in the bay while the
+-- aircraft is still airborne has left the ramp (CARP drop). It is then followed until it
+-- rests on the ground for Config.c130_airdrop.unpack_delay seconds and unpacked when all
+-- the crates its part needs have landed within gather_radius of each other.
+-- Crates still aboard when the aircraft lands are forgotten: normal ground delivery.
+
+---@class AirdropCrate
+---@field key string crate name without the "CRG:" cargo bay prefix
+---@field obj Object|nil last known handle of the crate
+---@field side coalition.side
+---@field country number
+---@field unit_name string dropping aircraft
+---@field group_id number dropping aircraft's group, for crew messages
+---@field heading number dropping aircraft's heading (radians), used for the unpacked units
+---@field operation_id string|nil operation the crew was flying when the crate was aboard
+---@field seen_at number last time the crate was seen in the bay
+---@field released_at number|nil time the crate was first seen out of the bay in flight
+---@field landed_at number|nil time the crate was first seen at rest on the ground
+---@field point vec3|nil resting point
+---@field incomplete_notified boolean|nil
+
+---@type table<string, AirdropCrate>
+ctld.airdrop_crates = {}
+ctld.airdrop_tick_interval = 5          -- (seconds) between airdrop checks
+ctld.airdrop_tracking_timeout = 20*60   -- (seconds) a released crate that never unpacks is forgotten after this
+ctld.airdrop_ticking = false
+
+---Reads a Config.c130_airdrop option, falling back when an external config lacks it.
+---@param key string
+---@param default any
+---@return any
+function ctld.airdropSetting(key, default)
+    local cfg = Config.c130_airdrop
+    if cfg and cfg[key] ~= nil then return cfg[key] end
+    return default
+end
+
+---Starts the airdrop ticker if needed. It stops itself when no C-130J is flown and nothing is tracked.
+function ctld.ensureAirdropTicker()
+    if ctld.airdrop_ticking or not ctld.airdropSetting("enabled", true) then return end
+    ctld.airdrop_ticking = true
+    timer.scheduleFunction(function(_, time)
+        local ok, active = pcall(ctld.airdropTick)
+        if not ok then
+            MissionLogger:error("C-130 airdrop check failed: " .. tostring(active))
+            active = true
+        end
+        if not active then
+            ctld.airdrop_ticking = false
+            return nil
+        end
+        return time + ctld.airdrop_tick_interval
+    end, {}, timer.getTime() + ctld.airdrop_tick_interval)
+end
+
+---@return boolean active false when the ticker can stop
+function ctld.airdropTick()
+    if not ctld.airdropSetting("enabled", true) then
+        ctld.airdrop_crates = {}
+        return false
+    end
+    local now = timer.getTime()
+    local has_aircraft = false
+    for _, side in ipairs({coalition.side.RED, coalition.side.BLUE}) do
+        for _, unit in ipairs(coalition.getPlayers(side) or {}) do
+            if unit and unit:isExist() and ctld.isDynamicCargoCapable(unit) then
+                has_aircraft = true
+                ctld.airdropScanCargoBay(unit, now)
+            end
+        end
+    end
+    ctld.airdropCheckCrates(now)
+    return has_aircraft or next(ctld.airdrop_crates) ~= nil
+end
+
+---Tracks the unpackable crates aboard an airborne aircraft and flags the ones that left the bay.
+---@param unit Unit
+---@param now number
+function ctld.airdropScanCargoBay(unit, now)
+    local unit_name = unit:getName()
+    local in_air = unit:inAir()
+    local in_bay = {}
+
+    if in_air then
+        local side = unit:getCoalition()
+        local group = unit:getGroup()
+        local group_id = group and group:getID() or nil
+        local orient = unit:getPosition()
+        ---@diagnostic disable-next-line: deprecated
+        local heading = math.atan2(orient.x.z, orient.x.x)
+        local op_context = ctld.fetchOperationContextForUnit(unit)
+        local vol = {
+            id = world.VolumeType.SPHERE,
+            params = { point = unit:getPoint(), radius = ctld.getSecureDistanceFromUnit(unit) }
+        }
+        world.searchObjects({Object.Category.CARGO, Object.Category.STATIC}, vol, function(obj)
+            if obj and obj:isExist() and obj.getName and obj:getCoalition() == side
+            and ctld.isPackedAsset(obj:getName()) and ctld.isObjectInUnitCargoBay(obj, unit) then
+                local key = (obj:getName():gsub("^CRG:", ""))
+                local part = ctld.findPartByName(ctld.getPackedPartName(key) or "")
+                -- Only vehicles and SAMs unpack on their own: supply and other crates are consumed as crates
+                if part and (part.type == ctld.AssetTypes.VEHICLES or part.type == ctld.AssetTypes.SAM)
+                and not (op_context and op_context.operation_type == OperationTypes.STRATEGIC_AIRLIFT) then
+                    in_bay[key] = true
+                    local entry = ctld.airdrop_crates[key]
+                    if not entry or entry.released_at then
+                        entry = { key = key }
+                        ctld.airdrop_crates[key] = entry
+                    end
+                    entry.obj = obj
+                    entry.side = side
+                    entry.country = unit:getCountry()
+                    entry.unit_name = unit_name
+                    entry.group_id = group_id
+                    entry.heading = heading
+                    entry.operation_id = op_context and op_context.operation_id or nil
+                    entry.seen_at = now
+                end
+            end
+            return true
+        end)
+    end
+
+    for key, entry in pairs(ctld.airdrop_crates) do
+        if entry.unit_name == unit_name and not entry.released_at and not in_bay[key] then
+            if in_air then
+                entry.released_at = now
+                MissionLogger:info("C-130 airdrop: crate " .. key .. " released by " .. unit_name)
+            else
+                -- Landed with the crate aboard: regular delivery, players unpack it themselves
+                ctld.airdrop_crates[key] = nil
+            end
+        end
+    end
+end
+
+---Finds the current object of a tracked crate (dynamic cargo can be renamed with "CRG:").
+---@param entry AirdropCrate
+---@return Object|nil
+function ctld.airdropResolveCrate(entry)
+    local obj = entry.obj
+    if obj and obj:isExist() then return obj end
+    obj = StaticObject.getByName(entry.key) or StaticObject.getByName("CRG:" .. entry.key)
+    if obj and obj:isExist() then
+        entry.obj = obj
+        return obj
+    end
+    return nil
+end
+
+---Follows released crates down and unpacks the ones that have rested long enough.
+---@param now number
+function ctld.airdropCheckCrates(now)
+    local delay = ctld.airdropSetting("unpack_delay", 45)
+    local ready = {}
+    for key, entry in pairs(ctld.airdrop_crates) do
+        if not entry.released_at then
+            -- Aircraft gone (despawned, crashed, player left) while the crate was aboard
+            if now - (entry.seen_at or now) > 60 then ctld.airdrop_crates[key] = nil end
+        else
+            local obj = ctld.airdropResolveCrate(entry)
+            if not obj then
+                ctld.airdrop_crates[key] = nil -- destroyed or unpacked manually
+            elseif now - entry.released_at > ctld.airdrop_tracking_timeout then
+                MissionLogger:info("C-130 airdrop: stopped tracking crate " .. key)
+                ctld.airdrop_crates[key] = nil
+            else
+                local p = obj:getPoint()
+                local agl = p.y - land.getHeight({ x = p.x, y = p.z })
+                local vel = obj.getVelocity and obj:getVelocity() or { x = 0, y = 0, z = 0 }
+                local speed = math.sqrt(vel.x ^ 2 + vel.y ^ 2 + vel.z ^ 2)
+                if agl < 5 and speed < 1 and not ctld.isInCargoBay(obj:getName()) then
+                    if land.getSurfaceType({ x = p.x, y = p.z }) == land.SurfaceType.WATER then
+                        ctld.airdrop_crates[key] = nil -- lost at sea, cannot be unpacked
+                    else
+                        entry.landed_at = entry.landed_at or now
+                        entry.point = p
+                        if now - entry.landed_at >= delay then
+                            table.insert(ready, entry)
+                        end
+                    end
+                else
+                    entry.landed_at = nil
+                end
+            end
+        end
+    end
+    if #ready == 0 then return end
+
+    -- Crates resting near each other form one drop site
+    local radius = ctld.airdropSetting("gather_radius", 150)
+    local sites = {}
+    for _, entry in ipairs(ready) do
+        local site = nil
+        for _, s in ipairs(sites) do
+            if s.side == entry.side and mist.utils.get2DDist(s.center, entry.point) <= radius then
+                site = s
+                break
+            end
+        end
+        if not site then
+            site = { side = entry.side, center = entry.point, entries = {} }
+            table.insert(sites, site)
+        end
+        table.insert(site.entries, entry)
+    end
+    for _, site in ipairs(sites) do
+        ctld.airdropDeploySite(site)
+    end
+end
+
+---@param entries AirdropCrate[]
+---@param text string
+function ctld.airdropNotifyCrews(entries, text)
+    local sent = {}
+    for _, entry in ipairs(entries) do
+        if entry.group_id and not sent[entry.group_id] then
+            sent[entry.group_id] = true
+            trigger.action.outTextForGroup(entry.group_id, text, 15)
+            trigger.action.outSoundForGroup(entry.group_id, "transmission1.ogg")
+        end
+    end
+end
+
+---@param entries AirdropCrate[]
+function ctld.airdropDestroyCrates(entries)
+    for _, entry in ipairs(entries) do
+        local obj = ctld.airdropResolveCrate(entry)
+        if obj then obj:destroy() end
+        ctld.airdrop_crates[entry.key] = nil
+    end
+end
+
+---Records an unpacked unit like ctld.unpack does (operation asset or persisted placed asset).
+---@param owner AirdropCrate
+---@param unit_data table
+---@param part part
+---@param point vec3
+---@param extra table|nil extra placed asset fields
+function ctld.airdropRegisterUnit(owner, unit_data, part, point, extra)
+    if owner.operation_id then
+        ctld.registerOperationAsset(owner.operation_id, {
+            unit_name = unit_data.name,
+            part_name = part.name,
+            point = point,
+            object_type = "unit",
+            coalition = owner.side
+        })
+        return
+    end
+    local asset = {
+        unit_name = unit_data.name,
+        asset_name = part.name,
+        part_name = part.name,
+        point = point,
+        heading = unit_data.heading,
+        type = part.type,
+        coalition = owner.side,
+        is_group = false
+    }
+    for k, v in pairs(extra or {}) do asset[k] = v end
+    table.insert(ctld.placed_assets, asset)
+end
+
+---@param part part
+---@param point vec3
+---@param heading number
+---@return table unit_data
+function ctld.airdropUnitData(part, point, heading)
+    local u_id = mist.getNextUnitId()
+    return {
+        type = part.name,
+        unitId = u_id,
+        name = Config.ctld.unpacked_asset_prefix .. part.name .. "_" .. u_id,
+        x = point.x,
+        y = point.z,
+        heading = heading,
+    }
+end
+
+---Unpacks the complete sets of crates of one drop site, then sends the combat vehicles to attack.
+---@param site table {side, center, entries}
+function ctld.airdropDeploySite(site)
+    local center = site.center
+
+    if utils.getZoneOfUnitFromPosition(center) and not Config.ctld.allow_unpacking_in_zones then
+        ctld.airdropNotifyCrews(site.entries, "Airdrop: cargo landed inside a zone and cannot deploy there.")
+        for _, entry in ipairs(site.entries) do ctld.airdrop_crates[entry.key] = nil end
+        return
+    end
+
+    -- Group crates by part, keeping drop order
+    local buckets, bucket_order = {}, {}
+    for _, entry in ipairs(site.entries) do
+        local part = ctld.findPartByName(ctld.getPackedPartName(entry.key) or "")
+        if part then
+            if not buckets[part.name] then
+                buckets[part.name] = { part = part, entries = {} }
+                table.insert(bucket_order, part.name)
+            end
+            table.insert(buckets[part.name].entries, entry)
+        else
+            ctld.airdrop_crates[entry.key] = nil
+        end
+    end
+
+    local vehicles = {}                        -- { part, point, crates }
+    local sam_groups, sam_order = {}, {}        -- [group_requirement] = { units = {...} }
+    local waiting = {}
+    for _, part_name in ipairs(bucket_order) do
+        local bucket = buckets[part_name]
+        local part = bucket.part
+        local required = part.crates_required or 1
+        local count = math.floor(#bucket.entries / required)
+        if count * required < #bucket.entries then
+            local missing = {}
+            for j = count * required + 1, #bucket.entries do
+                if not bucket.entries[j].incomplete_notified then
+                    bucket.entries[j].incomplete_notified = true
+                    table.insert(missing, bucket.entries[j])
+                end
+            end
+            if #missing > 0 then
+                table.insert(waiting, { entries = missing, text = string.format("%s needs %d crates, %d landed together",
+                    part.desc, required, #bucket.entries - count * required) })
+            end
+        end
+        for i = 1, count do
+            local crates = {}
+            for j = (i - 1) * required + 1, i * required do
+                table.insert(crates, bucket.entries[j])
+            end
+            local point = crates[1].point
+            if part.type == ctld.AssetTypes.VEHICLES then
+                table.insert(vehicles, { part = part, point = point, crates = crates })
+            else
+                local group_req = part.group_requirement or part.name
+                if not sam_groups[group_req] then
+                    sam_groups[group_req] = { units = {} }
+                    table.insert(sam_order, group_req)
+                end
+                table.insert(sam_groups[group_req].units, {
+                    unit_data = ctld.airdropUnitData(part, point, crates[1].heading or 0),
+                    part = part, point = point, crates = crates
+                })
+            end
+        end
+    end
+
+    for _, w in ipairs(waiting) do
+        ctld.airdropNotifyCrews(w.entries, "Airdrop: " .. w.text .. ". Drop the rest nearby or unpack manually.")
+    end
+
+    local deployed_descs = {}
+    local deployed_entries = {}
+    local attackers = {}
+
+    for _, v in ipairs(vehicles) do
+        local owner = v.crates[1]
+        local unit_data = ctld.airdropUnitData(v.part, v.point, owner.heading or 0)
+        local group_name = "ctld_gr_" .. mist.getNextGroupId()
+        local spawned = mist.dynAdd({
+            units = { unit_data },
+            groupName = group_name,
+            country = owner.country,
+            category = Group.Category.GROUND,
+        })
+        if spawned then
+            ctld.airdropRegisterUnit(owner, unit_data, v.part, v.point)
+            ctld.airdropDestroyCrates(v.crates)
+            table.insert(deployed_descs, v.part.desc)
+            for _, c in ipairs(v.crates) do table.insert(deployed_entries, c) end
+            if v.part.can_move then table.insert(attackers, group_name) end
+        end
+    end
+
+    for _, group_req in ipairs(sam_order) do
+        local sam_data = sam_groups[group_req]
+        local owner = sam_data.units[1].crates[1]
+        local group_units = {}
+
+        -- Join an existing unpacked group of the same system nearby, as ctld.unpack does
+        local existing_group = nil
+        if sam_data.units[1].part.group_requirement then
+            world.searchObjects(Object.Category.UNIT, {
+                id = world.VolumeType.SPHERE,
+                params = { point = center, radius = ctld.airdropSetting("gather_radius", 150) }
+            }, function(obj)
+                if obj and obj:isExist() and obj.getName and obj:getCoalition() == site.side then
+                    local p = ctld.findPartByName(ctld.getUnpackedPartName(obj:getName()) or "")
+                    if p and p.type == ctld.AssetTypes.SAM and p.group_requirement == group_req then
+                        existing_group = obj:getGroup()
+                        return false
+                    end
+                end
+                return true
+            end)
+        end
+        if existing_group and existing_group:isExist() then
+            for _, gu in ipairs(existing_group:getUnits()) do
+                local gp = gu:getPoint()
+                table.insert(group_units, {
+                    type = gu:getTypeName(),
+                    unitId = gu:getID(),
+                    name = gu:getName(),
+                    x = gp.x,
+                    y = gp.z,
+                    heading = mist.getHeading(gu) or 0,
+                })
+            end
+            existing_group:destroy()
+        end
+        for _, u in ipairs(sam_data.units) do
+            table.insert(group_units, u.unit_data)
+        end
+
+        local gr_name = "ctld_gr_" .. mist.getNextGroupId()
+        local spawned = mist.dynAdd({
+            units = group_units,
+            country = owner.country,
+            category = Group.Category.GROUND,
+            groupName = gr_name
+        })
+        if spawned then
+            for _, u in ipairs(sam_data.units) do
+                ctld.airdropRegisterUnit(u.crates[1], u.unit_data, u.part, u.point,
+                    { is_group = true, unit_count = #group_units, group_name = gr_name })
+                ctld.airdropDestroyCrates(u.crates)
+                table.insert(deployed_descs, u.part.desc)
+                for _, c in ipairs(u.crates) do table.insert(deployed_entries, c) end
+            end
+        end
+    end
+
+    if #deployed_descs == 0 then return end
+
+    local orders = ""
+    if #attackers > 0 then
+        local target_point, target_label = ctld.airdropFindTarget(center, site.side, ctld.airdropSetting("attack_radius", 5000))
+        for _, group_name in ipairs(attackers) do
+            local gr = Group.getByName(group_name)
+            local controller = gr and gr:getController()
+            if controller then
+                controller:setOption(AI.Option.Ground.id.ROE, AI.Option.Ground.val.ROE.OPEN_FIRE)
+                controller:setOption(AI.Option.Ground.id.ALARM_STATE, AI.Option.Ground.val.ALARM_STATE.RED)
+            end
+        end
+        if target_point then
+            timer.scheduleFunction(function()
+                for _, group_name in ipairs(attackers) do
+                    local gr = Group.getByName(group_name)
+                    if gr and gr:isExist() then
+                        mist.groupToPoint(gr, target_point)
+                    end
+                end
+            end, {}, timer.getTime() + 2)
+            orders = " Combat units are moving to attack " .. target_label .. "."
+            MissionLogger:info("C-130 airdrop: " .. #attackers .. " group(s) attacking " .. target_label)
+        else
+            orders = " No enemy nearby, combat units are holding position."
+        end
+    end
+
+    local summary = table.concat(deployed_descs, ", ")
+    ctld.airdropNotifyCrews(deployed_entries, "Airdrop: cargo on the ground and deployed: " .. summary .. "." .. orders)
+    if ctld.airdropSetting("notify_coalition", true) then
+        local where = ""
+        local dist, zone = ctld.nearestZoneDistance(center)
+        if zone then
+            where = string.format(" %.1f km from %s", dist / 1000, zone.name)
+        end
+        trigger.action.outTextForCoalition(site.side, "SITREP: C-130 airdrop deployed" .. where .. ": " .. summary .. ".", 10)
+    end
+    MissionLogger:info("C-130 airdrop deployed: " .. summary)
+end
+
+---Nearest enemy ground unit within radius, otherwise the nearest discovered enemy zone (as ctld.unitAttack picks).
+---@param point vec3
+---@param side coalition.side
+---@param radius number
+---@return vec3|nil target_point
+---@return string|nil target_label
+function ctld.airdropFindTarget(point, side, radius)
+    local best_point, best_dist = nil, radius
+    world.searchObjects(Object.Category.UNIT, {
+        id = world.VolumeType.SPHERE,
+        params = { point = point, radius = radius }
+    }, function(obj)
+        if obj and obj:isExist() and obj.getCoalition then
+            local obj_side = obj:getCoalition()
+            if obj_side ~= side and obj_side ~= coalition.side.NEUTRAL
+            and not obj:inAir() and obj:hasAttribute("Ground Units") then
+                local p = obj:getPoint()
+                local d = mist.utils.get2DDist(point, p)
+                if d < best_dist then
+                    best_point, best_dist = p, d
+                end
+            end
+        end
+        return true
+    end)
+    if best_point then
+        return best_point, string.format("enemy ground units %.1f km away", best_dist / 1000)
+    end
+
+    local discovered = (side == coalition.side.BLUE) and stats.blue_discovered_zones or stats.red_discovered_zones
+    local target_zone = nil
+    for _, zone in ipairs(zones) do
+        if zone.side ~= side and zone.side ~= coalition.side.NEUTRAL and zone.zone and zone.zone.point
+        and utils.tableContains(discovered or {}, zone.name) then
+            local d = mist.utils.get2DDist(point, zone.zone.point)
+            if d < best_dist then
+                best_dist = d
+                target_zone = zone
+            end
+        end
+    end
+    if not target_zone then return nil, nil end
+
+    local target = target_zone.zone.point
+    local groups = target_zone.linked_groups
+    if groups and #groups > 0 then
+        local gr = Group.getByName(groups[math.random(1, #groups)])
+        if gr and gr:isExist() then
+            target = mist.getLeadPos(gr) or target
+        end
+    end
+    return target, target_zone.name
 end
