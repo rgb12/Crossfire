@@ -559,8 +559,9 @@ do
             if not last_point then return end
             local impact = last_point
             local descent = -(last_vel.y or 0)
+            local ground = land.getHeight({ x = last_point.x, y = last_point.z })
+            if last_point.y - ground > math.max(50, descent * 2) then return end
             if descent > 1 then
-                local ground = land.getHeight({ x = last_point.x, y = last_point.z })
                 local t = math.min(math.max((last_point.y - ground) / descent, 0), 1)
                 impact = { x = last_point.x + last_vel.x * t, y = ground, z = last_point.z + last_vel.z * t }
             end
