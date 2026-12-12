@@ -159,6 +159,24 @@ do
             name               = "Startup " .. airbase:getName(),
         }
 
+        -- Ships (carrier): deck start linked to the ship unit, airdromeId is for land bases only.
+        -- Hot start keeps deck time short. A failed deck spawn falls back to the air-spawn below.
+        local desc = airbase.getDesc and airbase:getDesc()
+        local on_ship = desc ~= nil and desc.category == Airbase.Category.SHIP
+        if on_ship then
+            local ship = Unit.getByName(airbase:getName())
+            local ship_id = (ship and ship:getID()) or airbase:getID()
+            local wp1 = group_data.route.points[1]
+            wp1.airdromeId = nil
+            wp1.linkUnit   = ship_id
+            wp1.helipadId  = ship_id
+            wp1.type       = "TakeOffParkingHot"
+            wp1.action     = "From Parking Area Hot"
+            for _, unit in ipairs(group_data.units or {}) do
+                unit.x, unit.y = base_pt.x, base_pt.z
+            end
+        end
+
         local new_group = mist.dynAdd(group_data)
         if not new_group then
             MissionLogger:info("AI spawn failed for '" .. template_name .. "' at " .. airbase:getName())
@@ -190,7 +208,14 @@ do
                 local unit = g:getUnit(1)
                 if not unit or not unit:isExist() then return end
 
-                if mist.utils.get2DDist(unit:getPoint(), spawn_pos) < STUCK_MOVE_THRESH then
+                -- On a moving ship the deck moves too, so test "still on deck" instead of distance
+                local stuck
+                if on_ship then
+                    stuck = not unit:inAir()
+                else
+                    stuck = mist.utils.get2DDist(unit:getPoint(), spawn_pos) < STUCK_MOVE_THRESH
+                end
+                if stuck then
                     MissionLogger:info("[AI Spawn] '" .. spawned_name .. "' stuck at " .. airbase_name.. " (hasn't moved in " .. STUCK_CHECK_DELAY .. "s).  Air-spawning replacement.")
                     airSpawnOverAirbase(template_name, airbase, spawned_name, on_respawn)
                 end
@@ -200,6 +225,210 @@ do
         timer.scheduleFunction(captureSpawnPos, {}, timer.getTime() + 5)
 
         return new_group
+    end
+
+    -- AI flights from the carrier (Config.carrier_ai) ----------------------------
+
+    -- Task types the carrier can launch, others always use land airbases
+    local CARRIER_TASK_TYPES = {
+        [AITaskTypes.CAS]    = true,
+        [AITaskTypes.SEAD]   = true,
+        [AITaskTypes.STRIKE] = true,
+        [AITaskTypes.CAP]    = true,
+    }
+
+    -- Pseudo-zone standing for the carrier as a flight source. One table for the whole
+    -- mission so EnrouteManager:findByFromZone (identity compare) counts carrier flights.
+    TaskManager.carrier_source = nil
+    local carrier_warned = {}
+
+    ---@return table|nil
+    local function getCarrierAIConfig()
+        local cfg = Config.carrier_ai
+        if not (cfg and cfg.enabled) then return nil end
+        local setup = Config.carrier_setup
+        if not (setup and setup.enabled and setup.carrier_unit_name) then return nil end
+        return cfg
+    end
+
+    ---@param ai_task_type AITaskTypes
+    ---@return table|nil
+    local function getCarrierTaskConfig(ai_task_type)
+        if not CARRIER_TASK_TYPES[ai_task_type] then return nil end
+        local cfg = getCarrierAIConfig()
+        local entry = cfg and cfg.tasks and cfg.tasks[ai_task_type]
+        if type(entry) ~= "table" or not entry.template then return nil end
+        return entry
+    end
+
+    local function warnCarrierOnce(key, txt)
+        if carrier_warned[key] then return end
+        carrier_warned[key] = true
+        MissionLogger:error("[CARRIER AI] " .. txt)
+    end
+
+    ---@param airbase_name string|nil
+    ---@return boolean
+    function TaskManager:isCarrierAirbase(airbase_name)
+        return airbase_name ~= nil and getCarrierAIConfig() ~= nil
+            and airbase_name == Config.carrier_setup.carrier_unit_name
+    end
+
+    --- Carrier source pseudo-zone placed on the carrier, nil if carrier AI is off or the carrier is gone.
+    ---@return table|nil
+    function TaskManager:getCarrierSource()
+        if not getCarrierAIConfig() then return nil end
+        local name = Config.carrier_setup.carrier_unit_name
+        local ship = Unit.getByName(name)
+        if not (ship and ship:isExist() and ship:getLife() >= 1) then return nil end
+        if not Airbase.getByName(name) then return nil end
+
+        local src = self.carrier_source
+        if not src or src.airbase_name ~= name then
+            src = {
+                name = name,
+                airbase_name = name,
+                zone_type = ZoneTypes.AIRBASE,
+                ammo_depot_intact = true,
+                carrier_source = true,
+                zone = {},
+            }
+            self.carrier_source = src
+        end
+        local p = ship:getPoint()
+        src.zone.point = { x = p.x, y = p.y, z = p.z }
+        src.side = ship:getCoalition()
+        return src
+    end
+
+    --- Aircraft type of the carrier template for a task (checked against carrier_ai aircraft_type).
+    ---@param ai_task_type AITaskTypes
+    ---@return string|nil
+    function TaskManager:getCarrierAircraftType(ai_task_type)
+        local task_cfg = getCarrierTaskConfig(ai_task_type)
+        if not task_cfg then return nil end
+        local gr = Group.getByName(task_cfg.template)
+        local u = gr and gr:getUnit(1)
+        if not u then
+            warnCarrierOnce("tpl" .. ai_task_type, "Template group '" .. tostring(task_cfg.template) .. "' for " .. ai_task_type .. " not found in the mission, carrier will not launch it.")
+            return nil
+        end
+        local type_name = u:getTypeName()
+        if task_cfg.aircraft_type and task_cfg.aircraft_type ~= type_name then
+            warnCarrierOnce("type" .. ai_task_type, "Template '" .. task_cfg.template .. "' is a " .. tostring(type_name) .. ", config expects " .. tostring(task_cfg.aircraft_type) .. ". Carrier will not launch " .. ai_task_type .. ".")
+            return nil
+        end
+        return type_name
+    end
+
+    --- True if the carrier warehouse holds enough aircraft for the task (above the reserve).
+    ---@param ai_task_type AITaskTypes
+    ---@param aircraft_amount number|nil
+    ---@return boolean
+    function TaskManager:carrierHasAircraft(ai_task_type, aircraft_amount)
+        if not self:getCarrierSource() then return false end
+        local acft_type = self:getCarrierAircraftType(ai_task_type)
+        if not acft_type then return false end
+        local airbase = Airbase.getByName(Config.carrier_setup.carrier_unit_name)
+        local warehouse = airbase and airbase:getWarehouse()
+        if not warehouse then return false end
+        local count = warehouse:getItemCount(acft_type) or 0
+        return math.max(count - WarehouseManager:getAircraftReserveThreshold(), 0) >= (aircraft_amount or 2)
+    end
+
+    --- Carrier version of the payload check: weapons listed in carrier_ai.tasks[task].payload.
+    ---@param airbase Airbase
+    ---@param ai_task_type AITaskTypes
+    ---@return boolean
+    function TaskManager:carrierPayloadInStock(airbase, ai_task_type)
+        local task_cfg = getCarrierTaskConfig(ai_task_type)
+        if not task_cfg then return false end
+        local warehouse = airbase:getWarehouse()
+        if not warehouse then return false end
+        for wpn, amount in pairs(task_cfg.payload or {}) do
+            if WarehouseManager.isWarehouseTrackable(wpn) then
+                local have = warehouse:getItemCount(wpn) or 0
+                if have < (tonumber(amount) or 0) then
+                    MissionLogger:info("[CARRIER AI] "..ai_task_type.." payload INSUFFICIENT: need "..tostring(amount).." of "..wpn..", have "..have)
+                    return false
+                end
+            end
+        end
+        return true
+    end
+
+    ---@param src table carrier source
+    ---@param side coalition.side
+    ---@param ai_task_type AITaskTypes
+    ---@return boolean
+    function TaskManager:isCarrierTaskLimitReached(src, side, ai_task_type)
+        local cfg = Config.carrier_ai or {}
+        local task_cfg = getCarrierTaskConfig(ai_task_type) or {}
+        local all = EnrouteManager:findByFromZone(src, side)
+        local total = all and #all or 0
+        if total >= (tonumber(cfg.max_tasks) or 3) or total >= (Config.tasking.max_tasks_per_airbase or 4) then
+            return true
+        end
+        local typed = EnrouteManager:findByFromZone(src, side, { ai_task_type })
+        return typed ~= nil and #typed >= (tonumber(task_cfg.limit) or 1)
+    end
+
+    --- The carrier source when it can launch this task towards target_point now, else nil.
+    ---@param side coalition.side
+    ---@param ai_task_type AITaskTypes
+    ---@param aircraft_amount number
+    ---@param target_point vec3|nil
+    ---@return table|nil
+    function TaskManager:getCarrierCandidate(side, ai_task_type, aircraft_amount, target_point)
+        if not getCarrierTaskConfig(ai_task_type) then return nil end
+        local src = self:getCarrierSource()
+        if not src or src.side ~= side then return nil end
+        local max_range = (tonumber(Config.carrier_ai.max_range_nm) or 200) * 1852
+        if target_point and mist.utils.get2DDist(src.zone.point, target_point) > max_range then return nil end
+        if self:isCarrierTaskLimitReached(src, side, ai_task_type) then return nil end
+        if not self:carrierHasAircraft(ai_task_type, aircraft_amount) then return nil end
+        -- Weapons checked here too, so a carrier without them leaves the task to a land airbase
+        if Config.enable_ai_payload_checks ~= false
+            and not self:carrierPayloadInStock(Airbase.getByName(src.airbase_name), ai_task_type) then
+            return nil
+        end
+        return src
+    end
+
+    --- Template to spawn for a task from a given source (carrier template when the source is the carrier).
+    ---@param ai_task_type AITaskTypes
+    ---@param side coalition.side
+    ---@param source_zone table|nil
+    ---@return string|nil
+    function TaskManager:findTemplateForSource(ai_task_type, side, source_zone)
+        if source_zone and source_zone.carrier_source then
+            local task_cfg = getCarrierTaskConfig(ai_task_type)
+            return task_cfg and task_cfg.template or nil
+        end
+        return TaskManager.findGroupName(ai_task_type, side)
+    end
+
+    -- Carrier flights: link the takeoff/landing waypoints to the ship so the flight
+    -- recovers on the moving carrier instead of the nearest land base.
+    ---@param points table mission route points
+    ---@param enroute_data EnrouteObj
+    local function linkRouteToCarrier(points, enroute_data)
+        local src = enroute_data and enroute_data.from_zone
+        if not (src and src.carrier_source) then return end
+        local ship = Unit.getByName(src.airbase_name)
+        if not (ship and ship:isExist()) then return end
+        local ship_id = ship:getID()
+        local p = ship:getPoint()
+        for _, wp in ipairs(points) do
+            if wp.type == AI.Task.WaypointType.LAND or wp.type == AI.Task.WaypointType.TAKEOFF then
+                wp.linkUnit = ship_id
+                wp.helipadId = ship_id
+                wp.airdromeId = nil
+            end
+            if wp.type == AI.Task.WaypointType.LAND then
+                wp.x, wp.y = p.x, p.z
+            end
+        end
     end
 
     -- Returns true if any enroute helo of the given task types is within min_dist metres of zone.
@@ -307,6 +536,16 @@ do
                     return nil, nil
                 end
 
+                -- Pinned carrier source: re-check the carrier limits, range and stock at launch time
+                if from_zone.carrier_source then
+                    if not self:getCarrierCandidate(side, ai_task_type, 2, to_zone and to_zone.zone.point) then
+                        MissionLogger:info("["..task_label.."] Carrier cannot launch it now (limits, range or stock)")
+                        sendText(task_label.." unavailable from "..from_zone.name..", check aircraft availability, warehouse stock and tasking limits.")
+                        return nil, nil
+                    end
+                    return from_zone, nil
+                end
+
                 local in_stock, template_gr_name = WarehouseManager:checkAircraftInStock(from_zone.airbase_name, ai_task_type)
                 if not in_stock then
                     MissionLogger:info("["..task_label.."] Required aircraft not in stock at "..from_zone.name)
@@ -327,6 +566,25 @@ do
                 return nil, nil
             end
             return closest_airbase, template_gr_name
+        end
+
+        -- Carrier flights that fall back to an air start keep their enroute and their task.
+        -- Returns nil for land sources so their behaviour is unchanged.
+        ---@param source table|nil
+        ---@param retask fun(group_name:string, enroute:EnrouteObj)
+        ---@return function|nil, table holder (holder.enroute is set once registered)
+        local function carrierRespawnHandler(source, retask)
+            local holder = {}
+            if not (source and source.carrier_source) then return nil, holder end
+            return function(grp)
+                local enroute = holder.enroute
+                if not enroute then return end
+                enroute.group_name = grp.name
+                enroute.has_been_airborne, enroute.tracked_since = nil, nil
+                enroute.landed_candidate_since, enroute.last_pos = nil, nil
+                EnrouteManager:add(enroute)
+                retask(grp.name, enroute)
+            end, holder
         end
 
         if AITaskTypes.CAS == ai_task_type and to_zone then
@@ -364,10 +622,11 @@ do
                 return false
             end
 
-            local template_name = TaskManager.findGroupName(ai_task_type, side)
+            local template_name = self:findTemplateForSource(ai_task_type, side, source_airbase)
             if not template_name then return false end
 
-            local new_group = self:spawnAIFlightFromParking(template_name, airbase)
+            local on_respawn, respawn = carrierRespawnHandler(source_airbase, function(name, e) self:setCASTask(name, e) end)
+            local new_group = self:spawnAIFlightFromParking(template_name, airbase, on_respawn)
             if not new_group then
                 MissionLogger:info("[CAS] Failed to spawn CAS flight from "..source_airbase.name.." (possibly airbase parking too small).")
                 sendText("CAS failed to spawn (possibly airbase "..source_airbase.name.." parking too small).")
@@ -380,6 +639,7 @@ do
                 group_name=new_group.name,
                 ai_task_type=ai_task_type
             })
+            respawn.enroute = ai_enroute_data
 
             self:setCASTask(new_group.name,ai_enroute_data)
             return true
@@ -690,10 +950,11 @@ do
             if airbase and not WarehouseManager:checkIfAIPayloadInStock(airbase,ai_task_type)
             then sendText("CAP required payload/armement not in warehouse.") return false end
 
-            local template_name = TaskManager.findGroupName(ai_task_type,side)
+            local template_name = self:findTemplateForSource(ai_task_type, side, source_airbase)
             if not template_name then return false end
 
-            local new_group = self:spawnAIFlightFromParking(template_name, airbase)
+            local on_respawn, respawn = carrierRespawnHandler(source_airbase, function(name, e) self:setCAPTask(name, e) end)
+            local new_group = self:spawnAIFlightFromParking(template_name, airbase, on_respawn)
             if not new_group then
                 MissionLogger:info("[CAP] Failed to spawn CAP flight (possibly airbase "..source_airbase.name.." parking too small).")
                 return false
@@ -706,6 +967,7 @@ do
                 group_name=new_group.name,
                 ai_task_type=ai_task_type
             })
+            respawn.enroute = ai_enroute_data
             self:setCAPTask(new_group.name,ai_enroute_data)
             return true
 
@@ -738,10 +1000,11 @@ do
             if airbase and not WarehouseManager:checkIfAIPayloadInStock(airbase,ai_task_type)
             then sendText("SEAD required payload/armement not in warehouse.") return false end
 
-            local template_name = TaskManager.findGroupName(ai_task_type, side)
+            local template_name = self:findTemplateForSource(ai_task_type, side, source_airbase)
             if not template_name then return false end
 
-            local new_group = self:spawnAIFlightFromParking(template_name, airbase)
+            local on_respawn, respawn = carrierRespawnHandler(source_airbase, function(name, e) self:setSEADTask(name, e) end)
+            local new_group = self:spawnAIFlightFromParking(template_name, airbase, on_respawn)
             if not new_group then
                 MissionLogger:info("[SEAD] Failed to spawn SEAD flight (possibly airbase "..source_airbase.name.." parking too small).")
                 return false
@@ -754,6 +1017,7 @@ do
                 group_name=new_group.name,
                 ai_task_type=ai_task_type
             })
+            respawn.enroute = ai_enroute_data
             self:setSEADTask(new_group.name,ai_enroute_data)
             return true
         elseif AITaskTypes.STRIKE == ai_task_type and to_zone then
@@ -795,10 +1059,12 @@ do
             if airbase and not WarehouseManager:checkIfAIPayloadInStock(airbase,ai_task_type)
             then sendText("STRIKE required payload/armement not in warehouse.") return false end
 
-            local template_name = TaskManager.findGroupName(ai_task_type, side)
+            local template_name = self:findTemplateForSource(ai_task_type, side, source_airbase)
             if not template_name then return false end
 
-            local new_group = self:spawnAIFlightFromParking(template_name, airbase)
+            local strike_point
+            local on_respawn, respawn = carrierRespawnHandler(source_airbase, function(name, e) self:setSTRIKETask(name, e, strike_point) end)
+            local new_group = self:spawnAIFlightFromParking(template_name, airbase, on_respawn)
             if not new_group then
                 MissionLogger:info("[STRIKE] Failed to spawn STRIKE flight (possibly airbase "..source_airbase.name.." parking too small).")
                 return false
@@ -811,7 +1077,8 @@ do
                 group_name=new_group.name,
                 ai_task_type=ai_task_type
             })
-            local strike_point = strike_targets[math.random(1,#strike_targets)]:getPoint()
+            respawn.enroute = ai_enroute_data
+            strike_point = strike_targets[math.random(1,#strike_targets)]:getPoint()
 
             self:setSTRIKETask(new_group.name,ai_enroute_data,strike_point)
             return true
@@ -1228,8 +1495,9 @@ do
     ---@param aircraft_amount number
     ---@param ai_task_type AITaskTypes
     ---@param reference_point vec3|vec2|nil optional point to sort by instead of to_zone (e.g. requesting unit position when there is no target zone)
+    ---@param exclude_carrier boolean|nil never return the carrier (Config.carrier_ai) as source
     ---@return ZoneHandler|nil
-    function TaskManager:findClosestAirbaseWithAircraftInStock(to_zone, side, aircraft_type, aircraft_amount, ai_task_type, reference_point)
+    function TaskManager:findClosestAirbaseWithAircraftInStock(to_zone, side, aircraft_type, aircraft_amount, ai_task_type, reference_point, exclude_carrier)
 
         -- Loop through all zones, check if in stock and then sort by distance
         local sort_point = reference_point or (to_zone and to_zone.zone.point)
@@ -1262,6 +1530,18 @@ do
                 end
             end
         end
+
+        -- The carrier competes with land airbases on distance
+        if not exclude_carrier then
+            local carrier = self:getCarrierCandidate(side, ai_task_type, aircraft_amount, sort_point)
+            if carrier then
+                table.insert(candidates, {
+                    zone = carrier,
+                    dist = mist.utils.get2DDist(sort_point, carrier.zone.point)
+                })
+            end
+        end
+
         table.sort(candidates, function(a, b)
             return a.dist < b.dist
         end)
@@ -1503,6 +1783,7 @@ do
                 alt_type = AI.Task.AltitudeType.RADIO
             })
 
+            linkRouteToCarrier(missionTask.params.route.points, enroute_data)
             ctrl:setTask(missionTask)
 
             ctrl:setOption(AI.Option.Air.id.PROHIBIT_AG, true)
@@ -2074,6 +2355,7 @@ do
             })
 
             -- 4. Set the complete mission
+            linkRouteToCarrier(missionTask.params.route.points, enroute_data)
             ctrl:setTask(missionTask)
 
             -- 5. Set the correct AI options
@@ -2239,6 +2521,7 @@ do
             })
 
             -- 5. Set Task & Options
+            linkRouteToCarrier(missionTask.params.route.points, enroute_data)
             ctrl:setTask(missionTask)
 
             -- IMPORTANT: Passive Defence allows them to pop flares but MAINTAIN course/lock.
@@ -2341,6 +2624,7 @@ do
             })
 
             -- 4. Set the complete mission
+            linkRouteToCarrier(missionTask.params.route.points, enroute_data)
             ctrl:setTask(missionTask)
 
             -- 5. Set the correct AI options

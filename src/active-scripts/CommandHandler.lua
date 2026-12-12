@@ -1152,7 +1152,8 @@ do
         ---@return ZoneHandler|nil
         local function resolveAirbaseSupplyZone(to_zone, ai_task_type)
             if not to_zone then return nil end
-            local source_airbase, _ = TaskManager:findClosestAirbaseWithAircraftInStock(to_zone, side, ai_task_type, 2, ai_task_type)
+            -- The carrier is skipped: it has no supply economy to pay player requests from
+            local source_airbase, _ = TaskManager:findClosestAirbaseWithAircraftInStock(to_zone, side, ai_task_type, 2, ai_task_type, nil, true)
             return source_airbase
         end
 
