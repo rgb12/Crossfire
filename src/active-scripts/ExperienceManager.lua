@@ -34,16 +34,20 @@ do
     end
 
     --- Looks up the UCID of a connected player by name through the server's net API.
-    --- If several connected players share the name, the one sitting in `unit`'s slot wins.
+    --- If several connected players share the name, only the one sitting in `unit`'s slot is
+    --- returned; without a slot match the result is left to the caller (see keyForName).
     ---@param player_name string
     ---@param unit Unit|nil
-    ---@return string|nil ucid nil in single player or when the player isn't listed
+    ---@return string|nil ucid the slot match, or the only player with that name
+    ---@return table matches [ucid] = true for every connected player with that name
+    ---@return boolean by_slot true when the result was confirmed by the unit's slot
     local function findUcid(player_name, unit)
+        local matches = {}
         if type(net) ~= "table" or type(net.get_player_list) ~= "function"
-        or type(net.get_player_info) ~= "function" then return nil end
+        or type(net.get_player_info) ~= "function" then return nil, matches, false end
 
         local ok, list = pcall(net.get_player_list)
-        if not ok or type(list) ~= "table" then return nil end
+        if not ok or type(list) ~= "table" then return nil, matches, false end
 
         local slot = nil
         if unit and unit.getID then
@@ -51,20 +55,25 @@ do
             if ok_id and id then slot = tostring(id) end
         end
 
-        local found = nil
+        local first = nil
+        local count = 0
         for _, player_id in pairs(list) do
             local ok_name, name = pcall(net.get_player_info, player_id, 'name')
             if ok_name and name == player_name then
                 local ok_ucid, ucid = pcall(net.get_player_info, player_id, 'ucid')
-                if ok_ucid and type(ucid) == "string" and ucid ~= "" then
-                    if not slot then return ucid end
-                    found = found or ucid
-                    local ok_slot, player_slot = pcall(net.get_player_info, player_id, 'slot')
-                    if ok_slot and tostring(player_slot) == slot then return ucid end
+                if ok_ucid and type(ucid) == "string" and ucid ~= "" and not matches[ucid] then
+                    matches[ucid] = true
+                    count = count + 1
+                    first = first or ucid
+                    if slot then
+                        local ok_slot, player_slot = pcall(net.get_player_info, player_id, 'slot')
+                        if ok_slot and tostring(player_slot) == slot then return ucid, matches, true end
+                    end
                 end
             end
         end
-        return found
+        if count == 1 then return first, matches, false end
+        return nil, matches, false
     end
 
     --- Moves a record saved under the player name (old saves) to the UCID key, once.
@@ -90,18 +99,33 @@ do
         if type(player_name) ~= "string" or player_name == "" then return nil end
         local unit_name = safeUnitName(unit)
 
-        local ucid = findUcid(player_name, unit)
+        local ucid, matches, by_slot = findUcid(player_name, unit)
+        local cached = unit_name and ExperienceManager.unit_keys[unit_name]
+        if cached and cached.name ~= player_name then cached = nil end
+
+        if not by_slot and cached then
+            -- the slot check failed (player left the slot, disconnected, or a dynamic slot whose
+            -- net slot id differs): keep the key last resolved for this unit if that player is
+            -- still listed under the name, or if the slot itself had confirmed it
+            if matches[cached.key] or cached.by_slot then
+                return cached.key
+            end
+        end
         if not ucid then
-            local cached = unit_name and ExperienceManager.unit_keys[unit_name]
-            if cached and cached.name == player_name then return cached.key end
+            -- single player, player not listed, or several players share the name: never pick one
+            if cached then return cached.key end
             return player_name
         end
 
         if unit_name then
-            ExperienceManager.unit_keys[unit_name] = { name = player_name, key = ucid }
+            ExperienceManager.unit_keys[unit_name] = { name = player_name, key = ucid, by_slot = by_slot }
         end
-        adoptLegacyRecord(ExperienceManager.user_data, ucid, player_name)
-        adoptLegacyRecord(EWRS and EWRS.saved_settings, ucid, player_name)
+        local unique = 0
+        for _ in pairs(matches) do unique = unique + 1 end
+        if unique == 1 then
+            adoptLegacyRecord(ExperienceManager.user_data, ucid, player_name)
+            adoptLegacyRecord(EWRS and EWRS.saved_settings, ucid, player_name)
+        end
 
         -- name is kept for display (and the AI commander)
         local user = ExperienceManager.user_data[ucid]
