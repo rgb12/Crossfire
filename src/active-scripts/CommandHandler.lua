@@ -1890,7 +1890,7 @@ do
                 arg = nil
             },
             {
-                name = "Request Lazur GCI...",
+                name = "Request Lazur GCI",
                 submenu = (function()
                     local pkg_keys = Config.gci.package_keys
                     local items = {}
