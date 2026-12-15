@@ -1524,9 +1524,9 @@ Config = {
 
     -- (table)
     gci = {
-        step_meters   = 110000, -- 110 km step down the conflict axis between main bases, to facilitate steady progress for the players
+        step_meters   = 90000, -- 90 km step down the conflict axis between main bases, to facilitate steady progress for the players
+        axis_centerline_max_cross_offset = 55000, -- Max distance from the axis of conflict for GCI autospawning on capture zone selection.
         radius        = 200000, -- 200 km Lazur KRU datalink broadcast range
-        unit_type     = "GCI_station_MiG29",
         package_keys = { "control_only", "backline_mr", "backline_lr", "frontline_buk" },
         packages = {
             control_only = {
@@ -1556,11 +1556,13 @@ Config = {
                 },
             },
         },
-        max_channels  = 20, -- MiG-29 has 20 channels KRU selector.
         comms_mig29_only = false,   -- show Lazur GCI channels in Comms & Frequencies only for MiG-29 pilots
 
+        -- The "variables" below are constants. Do not change them unless there is a respective change in the game's core files.
+        --
         -- This is the list of Lazur GCI KRU compatible radars. Lazur control unit connects automatically to the best 3 of them.
         -- We need this list because Comms & Frequencies looks for these radars to display which GCI units are active. This prevents confusion for players.
+        -- This is used to search for radars, so it should not be changed from a hash map to an array of strings. Hash map lookups are O(1), string searches are O(n).
         compatible_radars = {
             ["p-14 s-200 sr"]              = true, -- П-14 (С-200 / Tall King) - 400 km
             ["RLS_19J6"]                   = true, -- 19Ж6 (СТ-68У / Tin Shield, С-300 / С-200) - 150 km
@@ -1576,6 +1578,8 @@ Config = {
             ["SA-11 Buk SR 9S18M1"]        = true, -- Бук СОЦ 9С18М1 Купол (Snow Drift) - 120 km
         },
         min_required_radars = 3, -- Lazur GCI KRU control station requires a minimum of 3 radars within 200 km range.
+        max_channels  = 20, -- MiG-29 has 20 channels KRU selector.
+        unit_type     = "GCI_station_MiG29",
     },
 
     -- -- (ignore)

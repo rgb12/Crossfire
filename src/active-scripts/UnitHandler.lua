@@ -156,6 +156,36 @@ do
         return false
     end
 
+    -- Helper to prevent auto spawning GCI stations closer than Config.gci.step_meters
+    -- Alays returns a valid distance. If no GCI stations alive, returns 999.
+    ---@param side coalition.side
+    ---@param x number
+    ---@param z number
+    ---@return number nearest_dist_meters, 999 if no GCI stations are present
+    function UnitHandler.getDistanceToNearestGCI(side, x, z)
+        local t = UnitHandler.gci_trackers[side]
+        if not t or t.alive_count == 0 then return 999 end
+
+        local min_dist_sq = math.huge
+        for ch = 1, Config.gci.max_channels do
+            if t.alive[ch] then
+                local is_functional = UnitHandler.checkGCIRadarCoverage(side, t.x[ch], t.y[ch])
+                if is_functional then
+                    local dx = t.x[ch] - x
+                    local dz = t.y[ch] - z
+                    local d_sq = dx * dx + dz * dz
+                    if d_sq < min_dist_sq then
+                        min_dist_sq = d_sq
+                    end
+                end
+            end
+        end
+
+        if min_dist_sq == math.huge then return 999 end
+        return math.sqrt(min_dist_sq)
+    end
+
+    -- Defines if the captured zone should spawn a GCI
     ---@param zone ZoneHandler
     ---@return boolean
     function UnitHandler.isDesignatedGCIZone(zone)
@@ -170,37 +200,46 @@ do
         local bx, bz = enemy_main.zone.point.x, enemy_main.zone.point.z
         local dx, dz = bx - ax, bz - az
         local total_dist = math.sqrt(dx * dx + dz * dz)
-        local auto_count = UnitHandler.getAutoGCIStepCount(side)
-        if auto_count <= 1 or total_dist <= 0 then return false end
+        if total_dist == 0 then return false end
 
+        -- Calculate displacement vectors from home base to this zone:
+        local zx, zz = zone.zone.point.x - ax, zone.zone.point.z - az
+        -- Unit vector componetns towards the enemy home base:
         local ux, uz = dx / total_dist, dz / total_dist
-        for step = 1, auto_count - 1 do
-            local target_pt = {
-                x = ax + ux * (step * Config.gci.step_meters),
-                z = az + uz * (step * Config.gci.step_meters),
-            }
-            local best_zone = nil
-            local best_dist = math.huge
-            for _, z in ipairs(zones or {}) do
-                if z ~= own_main and z.side == side and z.zone and z.zone.point then
-                    local d = mist.utils.get2DDist(z.zone.point, target_pt)
-                    if d < best_dist then
-                        best_dist = d
-                        best_zone = z
-                    end
-                end
-            end
-            if best_zone == zone then
-                return true
-            end
+
+        -- 1. Must lie between own_main and enemy_main along the conflict axis
+        local along_axis = zx * ux + zz * uz
+        if along_axis < 0 or along_axis > total_dist then
+            return false
         end
-        return false
+
+        -- 2. Must not exceed max perpendicular offset from the axis centerline
+        local cross_track = math.abs(zx * (-uz) + zz * ux)
+        if cross_track > Config.gci.axis_centerline_max_cross_offset then
+            return false
+        end
+
+        -- 3. Must not be closer than min_spacing to any alive & functional GCI
+        local nearest_gci_dist = UnitHandler.getDistanceToNearestGCI(side, zone.zone.point.x, zone.zone.point.z)
+        if nearest_gci_dist < Config.gci.step_meters then
+            return false
+        end
+
+        -- 4. Candidate zone must already have >= MIN_GCI_RADARS compatible radars within 200 km
+        local has_radars = UnitHandler.checkGCIRadarCoverage(side, zone.zone.point.x, zone.zone.point.z)
+        if not has_radars then
+            return false
+        end
+
+        return true
     end
 
     ---@param zone ZoneHandler
     ---@param extra_unit_types string[]|nil additional escort/radar units to spawn around the KRU
+    ---@param forced_channel number|nil optional channel override for persistence restore
+    ---@param package_key string|nil optional Config.gci.packages key for persistence restore
     ---@return boolean spawned
-    function UnitHandler.spawnGCIAtZone(zone, extra_unit_types)
+    function UnitHandler.spawnGCIAtZone(zone, extra_unit_types, forced_channel, package_key)
         if not zone or zone.side == coalition.side.NEUTRAL then return false end
         if UnitHandler.isZoneGCIAlive(zone) then return false end
 
