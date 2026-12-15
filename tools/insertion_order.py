@@ -15,6 +15,7 @@ RELEASE_DIR = os.path.join(SRC_DIR, "release-scripts")
 INSERTION_ORDER = [
     ("--**ENUMS**--", "Enums", ACTIVE_DIR),
     ("--**CONFIG**--", "config", ACTIVE_DIR),
+    ("--**DIAGNOSTICS**--", "Diagnostics", ACTIVE_DIR),  # right after config: wraps timer.scheduleFunction / world.addEventHandler before any module uses them
     ("--**UTILS**--", "Utils", ACTIVE_DIR),
     ("--**ERAEQUIPMENT**--", "EraEquipment", ACTIVE_DIR),
     ("--**CTLD**--", "CTLD", ACTIVE_DIR),
