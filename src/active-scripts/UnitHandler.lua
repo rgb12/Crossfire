@@ -539,6 +539,7 @@ do
         table.insert(zone.linked_statics, windsock_name)
     end
 
+    -- This function is indended to be used with Roadbases. It retrieves the roadbase's name and assigns it to its linked_farp property.
     ---@param zone ZoneHandler
     ---@return string|nil farp_name
     function UnitHandler.resolveRoadbaseFARPName(zone)
