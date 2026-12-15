@@ -535,9 +535,21 @@ do
                 end
             end
 
+            -- Refund the airframes of attack helicopters still out to their FARP warehouse
+            -- (FARP / roadbase zones have no airbase_name, their warehouse is saved under linked_farp)
+            if enroute.ai_task_type == AITaskTypes.CAS_HELO then
+                local farp_name = enroute.from_zone and enroute.from_zone.linked_farp
+                local wh_root = farp_name and PersistenceManager.data.warehouses[farp_name]
+                if wh_root and enroute.heli_type then
+                    local grp = Group.getByName(enroute.group_name)
+                    local count = (grp and grp:isExist() and grp:getSize()) or enroute.flight_size or 0
+                    if not wh_root["aircraft"] then wh_root["aircraft"] = {} end
+                    wh_root["aircraft"][enroute.heli_type] = (wh_root["aircraft"][enroute.heli_type] or 0) + count
+                end
+
             -- Refund Aircraft & Payloads to the Warehouse Data
             -- (Skip ground assets that don't use warehouses)
-            if enroute.ai_task_type ~= AITaskTypes.CAPTURE_HELO
+            elseif enroute.ai_task_type ~= AITaskTypes.CAPTURE_HELO
             and enroute.ai_task_type ~= AITaskTypes.REINFORCEMENT_HELO
             and enroute.ai_task_type ~= AITaskTypes.REINFORCEMENT_CONVOY
             and enroute.ai_task_type ~= AITaskTypes.ATTACK_CONVOY
