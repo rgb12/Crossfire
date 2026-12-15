@@ -627,8 +627,10 @@ do
             if self.zone_type == ZoneTypes.ROADBASE then
                 self.tacan_channel = nil
                 self.tacan_callsign = nil
+                UnitHandler.resolveRoadbaseFARPName(self)
                 local airbase = self.linked_farp and Airbase.getByName(self.linked_farp)
                 if airbase then
+                    airbase:autoCapture(false)
                     airbase:setCoalition(coalition.side.NEUTRAL)
                 end
             end

@@ -237,19 +237,23 @@ do
         local farp_lines = {}
 
         for _, zone in ipairs(zones or {}) do
-            if zone.side == side and (zone.zone_type == ZoneTypes.FARP or zone.zone_type == ZoneTypes.ROADBASE) and zone.linked_farp then
-                local pad = Airbase.getByName(zone.linked_farp)
-                if pad then
-                    local callsign_id = ((zone.zone.id - 1) % 10) + 1
-                    local freq = 127.5 + (callsign_id - 1)
-                    local cs_name = farp_callsigns[callsign_id] or ("FARP " .. callsign_id)
-                    local tag = (zone.zone_type == ZoneTypes.ROADBASE) and " [Roadbase]" or ""
-                    local tcn_str = zone.tacan_channel and string.format(" | TCN %dX (%s)", zone.tacan_channel, zone.tacan_callsign or "RDB") or ""
-                    table.insert(farp_lines, string.format("- %s%s (%s): %.1f MHz AM%s", zone.name, tag, cs_name, freq, tcn_str))
+            if zone.side == side and (zone.zone_type == ZoneTypes.FARP or zone.zone_type == ZoneTypes.ROADBASE) then
+                if zone.zone_type == ZoneTypes.ROADBASE and not zone.linked_farp then
+                    UnitHandler.resolveRoadbaseFARPName(zone)
+                end
+                if zone.linked_farp then
+                    local pad = Airbase.getByName(zone.linked_farp)
+                    if pad then
+                        local callsign_id = ((zone.zone.id - 1) % 10) + 1
+                        local freq = 127.5 + (callsign_id - 1)
+                        local cs_name = farp_callsigns[callsign_id] or ("FARP " .. callsign_id)
+                        local tag = (zone.zone_type == ZoneTypes.ROADBASE) and " [Roadbase]" or ""
+                        local tcn_str = zone.tacan_channel and string.format(" | TCN %dX (%s)", zone.tacan_channel, zone.tacan_callsign or "RDB") or ""
+                        table.insert(farp_lines, string.format("- %s%s (%s): %.1f MHz AM%s", zone.name, tag, cs_name, freq, tcn_str))
+                    end
                 end
             end
         end
-
 
         for _, farp in ipairs(ctld.FARPs or {}) do
             if farp.coalition == side and farp.farp_name then
@@ -983,41 +987,47 @@ do
             local farps_resupply_list = {}
             -- Add FARP & Roadbase zones
             for _,zone in ipairs(zones) do
-                if zone.side == side and (zone.zone_type == ZoneTypes.FARP or zone.zone_type == ZoneTypes.ROADBASE) and zone.linked_farp then
-                    local is_rb = (zone.zone_type == ZoneTypes.ROADBASE)
-                    local cost = is_rb and (Config.supplies.resupply_costs.ROADBASE or Config.supplies.resupply_costs.FARP) or Config.supplies.resupply_costs.FARP
-                    local stock_pkg = is_rb and StockTypes.ROADBASE or StockTypes.FARP
-                    local prefix = is_rb and "Roadbase " or "FARP "
-                    table.insert(farps_resupply_list, {
-                        name = zone.name .. " - " .. cost .. " supplies",
-                        func = function (args)
-                            if not CommandHandler.isGrounded(unit,gr_id) then return end
-                            local coal = args.side
-                            local farp = args.farp_name
-                            local name = args.name
+                if zone.side == side and (zone.zone_type == ZoneTypes.FARP or zone.zone_type == ZoneTypes.ROADBASE) then
+                    if zone.zone_type == ZoneTypes.ROADBASE and not zone.linked_farp then
+                        UnitHandler.resolveRoadbaseFARPName(zone)
+                    end
+                    if zone.linked_farp then
+                        local is_rb = (zone.zone_type == ZoneTypes.ROADBASE)
+                        local cost = is_rb and (Config.supplies.resupply_costs.ROADBASE or Config.supplies.resupply_costs.FARP) or Config.supplies.resupply_costs.FARP
+                        local stock_pkg = is_rb and StockTypes.ROADBASE or StockTypes.FARP
+                        local prefix = is_rb and "Roadbase " or "FARP "
+                        table.insert(farps_resupply_list, {
+                            name = zone.name .. " - " .. cost .. " supplies",
+                            func = function (args)
+                                if not CommandHandler.isGrounded(unit,gr_id) then return end
+                                local coal = args.side
+                                local farp = args.farp_name
+                                local name = args.name
 
-                            local supplies_zone = utils.fetchSuppliesZoneFromUnit(unit)
-                            if not supplies_zone then
-                                trigger.action.outTextForGroup(gr_id,"CMD-HQ - Negative, action cannot be executed from your position.",8)
-                                trigger.action.outSoundForGroup(gr_id, "radio_beep3.ogg")
-                                return
-                            end
+                                local supplies_zone = utils.fetchSuppliesZoneFromUnit(unit)
+                                if not supplies_zone then
+                                    trigger.action.outTextForGroup(gr_id,"CMD-HQ - Negative, action cannot be executed from your position.",8)
+                                    trigger.action.outSoundForGroup(gr_id, "radio_beep3.ogg")
+                                    return
+                                end
 
-                            local local_supplies = supplies_zone.local_supplies or 0
-                            if local_supplies < args.cost then
-                                trigger.action.outTextForGroup(gr_id,"CMD-HQ - Negative resupply response for " .. name .. ", not enough supplies    (" .. local_supplies .. "/" .. args.cost .. ")",8)
-                                trigger.action.outSoundForGroup(gr_id, "radio_beep3.ogg")
-                                return
-                            else
-                                supplies_zone.local_supplies = math.max(local_supplies - args.cost,0)
-                            end
-                            WarehouseManager:attributeAirbaseStock(farp,coal, {args.stock_pkg})
-                            trigger.action.outTextForCoalition(coal, args.prefix .. name .. " has been resupplied.", 10)
-                            trigger.action.outSoundForCoalition(coal,"radio_txrx.ogg")
-                        end,
-                        arg = {side = side, farp_name = zone.linked_farp, name = zone.name, cost = cost, stock_pkg = stock_pkg, prefix = prefix}})
+                                local local_supplies = supplies_zone.local_supplies or 0
+                                if local_supplies < args.cost then
+                                    trigger.action.outTextForGroup(gr_id,"CMD-HQ - Negative resupply response for " .. name .. ", not enough supplies    (" .. local_supplies .. "/" .. args.cost .. ")",8)
+                                    trigger.action.outSoundForGroup(gr_id, "radio_beep3.ogg")
+                                    return
+                                else
+                                    supplies_zone.local_supplies = math.max(local_supplies - args.cost,0)
+                                end
+                                WarehouseManager:attributeAirbaseStock(farp,coal, {args.stock_pkg})
+                                trigger.action.outTextForCoalition(coal, args.prefix .. name .. " has been resupplied.", 10)
+                                trigger.action.outSoundForCoalition(coal,"radio_txrx.ogg")
+                            end,
+                            arg = {side = side, farp_name = zone.linked_farp, name = zone.name, cost = cost, stock_pkg = stock_pkg, prefix = prefix}})
+                    end
                 end
             end
+
             -- Add CTLD FARPs
             for _,farp in ipairs(ctld.FARPs) do
                 if farp.coalition == side then
