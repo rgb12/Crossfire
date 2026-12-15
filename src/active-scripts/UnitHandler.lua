@@ -8,7 +8,7 @@ do
     -- As units can be dynamically spawned and killed, we have to track active GCI channels so there would be no collisions. Channel 1 shall be reserved for the unit at the main airbase.
     -- The feature support both dynamic and manual spawning. When a zone is captured, if the distance is about Config.gci.step_meters from the nearest GCI KRU station, one is spawned in it.
     -- Manual spawning via F10 - Request Tasking - Spawn Lazur GCI allows players to spawn the unit manually with options they require (or can afford).
-    -- Comms and Frequencies menu lists the Lazur info in spectacular fasion.
+    -- Comms and Frequencies menu lists the Lazur info in spectacular fashion.
     -- Minor note: there can be no more than 20 GCI stations, because the KRU channel selector in MiG-29 doesn't go beyond 20.
 
     -- This is the list of Lazur GCI KRU compatible radars. Lazur control unit connects automatically to the best 3 of them.
@@ -257,7 +257,6 @@ do
             }
         }
 
-        -- Place escort radars/SAMs in a ring (~45–80 m) around the KRU vehicle
         -- Disperse escort radars/SAMs realistically inside the zone (up to 900 m, clamped to zone radius - 40 m)
         local extras = extra_unit_types or {}
         local placed = { { x = origin.x, y = origin.y } }
