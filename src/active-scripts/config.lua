@@ -1558,6 +1558,24 @@ Config = {
         },
         max_channels  = 20, -- MiG-29 has 20 channels KRU selector.
         comms_mig29_only = false,   -- show Lazur GCI channels in Comms & Frequencies only for MiG-29 pilots
+
+        -- This is the list of Lazur GCI KRU compatible radars. Lazur control unit connects automatically to the best 3 of them.
+        -- We need this list because Comms & Frequencies looks for these radars to display which GCI units are active. This prevents confusion for players.
+        compatible_radars = {
+            ["p-14 s-200 sr"]              = true, -- П-14 (С-200 / Tall King) - 400 km
+            ["RLS_19J6"]                   = true, -- 19Ж6 (СТ-68У / Tin Shield, С-300 / С-200) - 150 km
+            ["p-19 s-125 sr"]              = true, -- П-19 (С-75 / С-125 / С-200 Flat Face) - 160 km
+            ["FPS-117"]                    = true, -- FPS-117 / FPS-177 (в т.ч. купольная) - 460 km
+            ["FPS-117 ECS"]                = true, -- FPS-117 / FPS-177 (в т.ч. купольная) - 460 km
+            ["FPS-117 Dome"]               = true, -- FPS-117 / FPS-177 (в т.ч. купольная) - 460 km
+            ["55G6 EWR"]                   = true, -- 55Ж6 Небо-У (Tall Rack) - 400 km
+            ["1L13 EWR"]                   = true, -- 1Л13 Небо-СВ (Box Spring) - 300 km
+            ["CHAP_IRISTSLM_STR"]          = true, -- IRIS-T РЛС (Currenthill TRML-4D) - 250 km
+            ["Patriot str"]                = true, -- Patriot РПН (AN/MPQ-53) - 200 km
+            ["S-300PS 64H6E sr"]           = true, -- С-300 РЛО 64Н6Е (Big Bird) - 160 km
+            ["SA-11 Buk SR 9S18M1"]        = true, -- Бук СОЦ 9С18М1 Купол (Snow Drift) - 120 km
+        },
+        min_required_radars = 3, -- Lazur GCI KRU control station requires a minimum of 3 radars within 200 km range.
     },
 
     -- -- (ignore)
