@@ -539,6 +539,52 @@ do
         table.insert(zone.linked_statics, windsock_name)
     end
 
+    -- This function is indended to be used with Roadbases. It retrieves the roadbase's name and assigns it to its linked_farp property.
+    ---@param zone ZoneHandler
+    ---@return string|nil farp_name
+    function UnitHandler.resolveRoadbaseFARPName(zone)
+        if not zone or not zone.name then return nil end
+        if zone.linked_farp and Airbase.getByName(zone.linked_farp) then
+            return zone.linked_farp
+        end
+
+        local base_label = zone.name:gsub("%-", " ")
+        local title_label = base_label:lower():gsub("(%a)([%w_']*)", function(a, b)
+            return a:upper() .. b
+        end)
+
+        local candidates = {
+            title_label .. "-1",
+            title_label,
+            base_label:upper() .. "-1",
+            base_label:upper(),
+            base_label .. "-1",
+            base_label,
+        }
+
+        for _, cand in ipairs(candidates) do
+            if Airbase.getByName(cand) then
+                zone.linked_farp = cand
+                return cand
+            end
+        end
+
+        -- Fallback: case-insensitive scan over all world airbases
+        local target_lower = base_label:lower()
+        for _, ab in ipairs(world.getAirbases() or {}) do
+            local ab_name = ab and ab.getName and ab:getName()
+            if ab_name then
+                local ab_lower = ab_name:lower()
+                if ab_lower == target_lower or ab_lower == (target_lower .. "-1") then
+                    zone.linked_farp = ab_name
+                    return ab_name
+                end
+            end
+        end
+
+        return nil
+    end
+
     ---@param zone ZoneHandler
     ---@param restock boolean
     function UnitHandler.initFARP(zone,restock)
@@ -576,14 +622,7 @@ do
         local offset_mult = 1
         if zone.zone_type == ZoneTypes.ROADBASE then
             offset_mult = Config.roadbase.statics_offset_multiplier
-            if not zone.linked_farp then
-                local pad_name = zone.name:gsub("%-", " "):upper()
-                if Airbase.getByName(pad_name .. "-1") then
-                    zone.linked_farp = pad_name .. "-1"
-                elseif Airbase.getByName(pad_name) then
-                    zone.linked_farp = pad_name
-                end
-            end
+            UnitHandler.resolveRoadbaseFARPName(zone)
             local airbase = zone.linked_farp and Airbase.getByName(zone.linked_farp)
             if airbase then
                 airbase:autoCapture(false)

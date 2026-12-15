@@ -621,6 +621,9 @@ do
                 end
             end
 
+            if self.zone_type == ZoneTypes.ROADBASE then
+                UnitHandler.resolveRoadbaseFARPName(self)
+            end
             if self.linked_farp then
                 WarehouseManager:clearWarehouse(self.linked_farp)
             end
@@ -629,6 +632,11 @@ do
                 self.tacan_callsign = nil
                 local airbase = self.linked_farp and Airbase.getByName(self.linked_farp)
                 if airbase then
+                    -- autoCapture(false) prevents the invisible farps to be recaptured on any opposing forceRegenerateOperations
+                    -- vehicle at a distance < 2 km from it.
+                    -- This autoCapture will ruin everything if left true.
+                    -- invisible farps are autoCapture true by default.
+                    airbase:autoCapture(false)
                     airbase:setCoalition(coalition.side.NEUTRAL)
                 end
             end
