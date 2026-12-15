@@ -1,5 +1,368 @@
 UnitHandler = {}
 do
+    -- Dynamic GCI KRU station spawning feature.
+    -- We want to spawn GCI stations in Config.gci.step_meters (110 km) between each other, on the main axis of conflict (the line between the main bases of the opposing forces).
+    -- This facilitates a steady progress for the MiG-29 pilots.
+    -- GCI has a range of 200 km, so a 110 km is a good overlap stepping for it.
+    -- Each GCI KRU unit has to be assigned a waypoint with Activate GCI task with a valid channel in this task.
+    -- As units can be dynamically spawned and killed, we have to track active GCI channels so there would be no collisions. Channel 1 shall be reserved for the unit at the main airbase.
+    -- The feature support both dynamic and manual spawning. When a zone is captured, if the distance is about Config.gci.step_meters from the nearest GCI KRU station, one is spawned in it.
+    -- Manual spawning via F10 - Request Tasking - Spawn Lazur GCI allows players to spawn the unit manually with options they require (or can afford).
+    -- Comms and Frequencies menu lists the Lazur info in spectacular fasion.
+    -- Minor note: there can be no more than 20 GCI stations, because the KRU channel selector in MiG-29 doesn't go beyond 20.
+
+    -- This is the list of Lazur GCI KRU compatible radars. Lazur control unit connects automatically to the best 3 of them.
+    -- We need this list because Comms & Frequencies looks for these radars to display which GCI units are active. This prevents confusion for players.
+    local GCI_COMPATIBLE_RADARS = {
+        ["p-14 s-200 sr"]              = true, -- П-14 (С-200 / Tall King) - 400 km
+        ["RLS_19J6"]                   = true, -- 19Ж6 (СТ-68У / Tin Shield, С-300 / С-200) - 150 km
+        ["p-19 s-125 sr"]              = true, -- П-19 (С-75 / С-125 / С-200 Flat Face) - 160 km
+        ["FPS-117"]                    = true, -- FPS-117 / FPS-177 (в т.ч. купольная) - 460 km
+        ["FPS-117 ECS"]                = true, -- FPS-117 / FPS-177 (в т.ч. купольная) - 460 km
+        ["FPS-117 Dome"]               = true, -- FPS-117 / FPS-177 (в т.ч. купольная) - 460 km
+        ["55G6 EWR"]                   = true, -- 55Ж6 Небо-У (Tall Rack) - 400 km
+        ["1L13 EWR"]                   = true, -- 1Л13 Небо-СВ (Box Spring) - 300 km
+        ["CHAP_IRISTSLM_STR"]          = true, -- IRIS-T РЛС (Currenthill TRML-4D) - 250 km
+        ["Patriot str"]                = true, -- Patriot РПН (AN/MPQ-53) - 200 km
+        ["S-300PS 64H6E sr"]           = true, -- С-300 РЛО 64Н6Е (Big Bird) - 160 km
+        ["SA-11 Buk SR 9S18M1"]        = true, -- Бук СОЦ 9С18М1 Купол (Snow Drift) - 120 km
+    }
+
+    -- Lazur GCI KRU control station requires a minimum of 3 radars within 200 km range.
+    local MIN_GCI_RADARS = 3
+
+    ---@param side coalition.side
+    ---@param kru_x number
+    ---@param kru_z number
+    ---@return boolean active, number radar_count
+    function UnitHandler.checkGCIRadarCoverage(side, kru_x, kru_z)
+        local radius_sq = (Config.gci.radius or 200000) ^ 2
+        local count = 0
+
+        for _, grp in ipairs(coalition.getGroups(side, Group.Category.GROUND) or {}) do
+            if grp and grp:isExist() then
+                for _, u in ipairs(grp:getUnits() or {}) do
+                    if u and u:isExist() and u:getLife() > 0 then
+                        local t_name = u:getTypeName()
+                        if GCI_COMPATIBLE_RADARS[t_name] then
+                            local pos = u:getPoint()
+                            local dx = pos.x - kru_x
+                            local dz = pos.z - kru_z
+                            if (dx * dx + dz * dz) <= radius_sq then
+                                count = count + 1
+                            end
+                        end
+                    end
+                end
+            end
+        end
+
+        return count >= MIN_GCI_RADARS, count
+    end
+
+    local MAX_GCI_CHANNELS = Config.gci.max_channels
+
+    local function newGCITracker()
+        local t = {
+            alive_count = 0,
+            channel     = {},
+            zone_name   = {},
+            group_name  = {},
+            x           = {},
+            y           = {},
+            alive       = {},
+        }
+        for ch = 1, MAX_GCI_CHANNELS do
+            t.channel[ch]    = ch
+            t.zone_name[ch]  = nil
+            t.group_name[ch] = nil
+            t.x[ch]          = 0
+            t.y[ch]          = 0
+            t.alive[ch]      = false
+        end
+        return t
+    end
+
+    UnitHandler.gci_trackers = {
+        [coalition.side.BLUE] = newGCITracker(),
+        [coalition.side.RED]  = newGCITracker(),
+    }
+
+    ---@param side coalition.side
+    ---@return number count of automatic GCI steps along the main axis
+    function UnitHandler.getAutoGCIStepCount(side)
+        local own_main   = (side == coalition.side.BLUE) and blue_airbase or red_airbase
+        local enemy_main = (side == coalition.side.BLUE) and red_airbase or blue_airbase
+        if not own_main or not enemy_main or not own_main.zone or not enemy_main.zone then
+            return 1
+        end
+        local dist = mist.utils.get2DDist(own_main.zone.point, enemy_main.zone.point)
+        return math.min(MAX_GCI_CHANNELS, math.max(1, math.floor(dist / Config.gci.step_meters)))
+    end
+
+    ---@param side coalition.side
+    ---@param channel number
+    function UnitHandler.releaseGCIChannel(side, channel)
+        local t = UnitHandler.gci_trackers[side]
+        if not t or not channel or not t.alive[channel] then return end
+        t.alive[channel]      = false
+        t.zone_name[channel]  = nil
+        t.group_name[channel] = nil
+        t.x[channel]          = 0
+        t.y[channel]          = 0
+        t.alive_count         = math.max(0, t.alive_count - 1)
+    end
+
+    ---@param group_name string
+    function UnitHandler.releaseGCIChannelByGroup(group_name)
+        if not group_name then return end
+        for _, side in ipairs({ coalition.side.BLUE, coalition.side.RED }) do
+            local t = UnitHandler.gci_trackers[side]
+            if t and t.alive_count > 0 then
+                for ch = 1, MAX_GCI_CHANNELS do
+                    if t.alive[ch] and t.group_name[ch] == group_name then
+                        UnitHandler.releaseGCIChannel(side, ch)
+                        return
+                    end
+                end
+            end
+        end
+    end
+
+    ---@param zone ZoneHandler
+    ---@return number|nil channel (1 reserved for main base; 2..20 for any other zone)
+    function UnitHandler.allocateGCIChannel(zone)
+        local side = zone.side
+        local t = UnitHandler.gci_trackers[side]
+        if not t or t.alive_count >= MAX_GCI_CHANNELS then return nil end
+
+        local own_main = (side == coalition.side.BLUE) and blue_airbase or red_airbase
+        if own_main and zone == own_main then
+            return (not t.alive[1]) and 1 or nil
+        end
+
+        for ch = 2, MAX_GCI_CHANNELS do
+            if not t.alive[ch] then
+                return ch
+            end
+        end
+        return nil
+    end
+
+    ---@param zone ZoneHandler
+    ---@return boolean alive
+    function UnitHandler.isZoneGCIAlive(zone)
+        if not zone or not zone.gci_channel then return false end
+        local t = UnitHandler.gci_trackers[zone.side]
+        if not t or not t.alive[zone.gci_channel] or t.zone_name[zone.gci_channel] ~= zone.name then
+            zone.gci_channel = nil
+            zone.linked_gci_group = nil
+            return false
+        end
+        local grp = Group.getByName(t.group_name[zone.gci_channel])
+        if grp and grp:isExist() and grp:getSize() > 0 then
+            -- Verify unit 1 (the KRU control vehicle itself) is still alive
+            local kru = grp:getUnit(1)
+            if kru and kru:isExist() and kru:getLife() > 0 then
+                return true
+            end
+        end
+        UnitHandler.releaseGCIChannel(zone.side, zone.gci_channel)
+        zone.gci_channel = nil
+        zone.linked_gci_group = nil
+        return false
+    end
+
+    ---@param zone ZoneHandler
+    ---@return boolean
+    function UnitHandler.isDesignatedGCIZone(zone)
+        local side = zone.side
+        local own_main   = (side == coalition.side.BLUE) and blue_airbase or red_airbase
+        local enemy_main = (side == coalition.side.BLUE) and red_airbase or blue_airbase
+        if not own_main or not own_main.zone then return false end
+        if zone == own_main then return true end
+        if not enemy_main or not enemy_main.zone then return false end
+
+        local ax, az = own_main.zone.point.x, own_main.zone.point.z
+        local bx, bz = enemy_main.zone.point.x, enemy_main.zone.point.z
+        local dx, dz = bx - ax, bz - az
+        local total_dist = math.sqrt(dx * dx + dz * dz)
+        local auto_count = UnitHandler.getAutoGCIStepCount(side)
+        if auto_count <= 1 or total_dist <= 0 then return false end
+
+        local ux, uz = dx / total_dist, dz / total_dist
+        for step = 1, auto_count - 1 do
+            local target_pt = {
+                x = ax + ux * (step * Config.gci.step_meters),
+                z = az + uz * (step * Config.gci.step_meters),
+            }
+            local best_zone = nil
+            local best_dist = math.huge
+            for _, z in ipairs(zones or {}) do
+                if z ~= own_main and z.side == side and z.zone and z.zone.point then
+                    local d = mist.utils.get2DDist(z.zone.point, target_pt)
+                    if d < best_dist then
+                        best_dist = d
+                        best_zone = z
+                    end
+                end
+            end
+            if best_zone == zone then
+                return true
+            end
+        end
+        return false
+    end
+
+    ---@param zone ZoneHandler
+    ---@param extra_unit_types string[]|nil additional escort/radar units to spawn around the KRU
+    ---@return boolean spawned
+    function UnitHandler.spawnGCIAtZone(zone, extra_unit_types)
+        if not zone or zone.side == coalition.side.NEUTRAL then return false end
+        if UnitHandler.isZoneGCIAlive(zone) then return false end
+
+        local t = UnitHandler.gci_trackers[zone.side]
+        if not t or t.alive_count >= MAX_GCI_CHANNELS then return false end
+
+        local ch = forced_channel
+        if ch then
+            if t.alive[ch] then ch = UnitHandler.allocateGCIChannel(zone) end
+        else
+            ch = UnitHandler.allocateGCIChannel(zone)
+        end
+        if not ch then return false end
+
+        local spawn_country = (zone.side == coalition.side.BLUE) and country.id.CJTF_BLUE or country.id.CJTF_RED
+        local origin = UnitHandler.findClearPoint(zone)
+        local side_tag = (zone.side == coalition.side.RED) and "RED" or "BLUE"
+        local grp_name = string.format("%s GCI %s_%d_%d", side_tag, zone.name, math.floor(timer.getTime()), math.random(1000, 9999))
+
+        -- Face radars/launchers toward the enemy main airbase
+        local enemy_main = (zone.side == coalition.side.RED) and blue_airbase or red_airbase
+        local facing = (enemy_main and enemy_main.zone)
+            and (math.atan2(enemy_main.zone.point.z - origin.y, enemy_main.zone.point.x - origin.x) % (2 * math.pi))
+            or (math.random() * 2 * math.pi)
+
+        -- Unit 1 is ALWAYS the KRU control unit so ActivateGCI binds cleanly
+        local units = {
+            {
+                type = Config.gci.unit_type,
+                name = grp_name .. "_u1",
+                unitId = mist.getNextUnitId(),
+                x = origin.x,
+                y = origin.y,
+                heading = facing,
+                skill = Config.ground_units_skill or "High",
+                playerCanDrive = true,
+            }
+        }
+
+        -- Place escort radars/SAMs in a ring (~45–80 m) around the KRU vehicle
+        -- Disperse escort radars/SAMs realistically inside the zone (up to 900 m, clamped to zone radius - 40 m)
+        local extras = extra_unit_types or {}
+        local placed = { { x = origin.x, y = origin.y } }
+        local zone_r = (zone.zone and zone.zone.radius) or 1000
+        local max_r  = math.max(120, math.min(900, zone_r - 40))
+        local min_r  = math.min(350, math.floor(max_r * 0.45))
+        local min_sep = math.min(250, math.floor(max_r * 0.4))
+        local min_sep_sq = min_sep * min_sep
+
+        for i, u_type in ipairs(extras) do
+            local base_angle = ((i - 1) / math.max(1, #extras)) * 2 * math.pi + 0.35
+            local ux, uy = nil, nil
+
+            for attempt = 1, 50 do
+                local angle = base_angle + (math.random() - 0.5) * 0.9
+                local dist  = math.random(min_r, max_r)
+                local cx    = origin.x + math.cos(angle) * dist
+                local cy    = origin.y + math.sin(angle) * dist
+                local cand  = { x = cx, y = cy }
+
+                if zone:isPointInsideZone({ x = cx, y = 0, z = cy })
+                and mist.isTerrainValid(cand, { "LAND" })
+                and land.getSurfaceType(cand) ~= land.SurfaceType.RUNWAY then
+                    local far_enough = true
+                    for _, p in ipairs(placed) do
+                        local dx, dy = cx - p.x, cy - p.y
+                        if (dx * dx + dy * dy) < min_sep_sq then
+                            far_enough = false
+                            break
+                        end
+                    end
+
+                    if far_enough then
+                        local blocked = false
+                        local vol = { id = world.VolumeType.SPHERE, params = { point = { x = cx, y = land.getHeight(cand), z = cy }, radius = 40 } }
+                        world.searchObjects({ Object.Category.UNIT, Object.Category.STATIC }, vol, function()
+                            blocked = true
+                            return false
+                        end)
+                        if not blocked then
+                            ux, uy = cx, cy
+                            break
+                        end
+                    end
+                end
+            end
+
+            -- Fallback to findClearPoint (guaranteed inside the trigger zone)
+            if not ux then
+                local fb = UnitHandler.findClearPoint(zone, 20, 60, 40)
+                ux, uy = fb.x, fb.y
+            end
+
+            table.insert(placed, { x = ux, y = uy })
+            table.insert(units, {
+                type = u_type,
+                name = grp_name .. "_u" .. (i + 1),
+                unitId = mist.getNextUnitId(),
+                x = ux,
+                y = uy,
+                heading = facing,
+                skill = Config.ground_units_skill or "High",
+                playerCanDrive = true,
+            })
+        end
+
+        local gt = {
+            name = grp_name,
+            groupId = mist.getNextGroupId(),
+            task = "Ground Nothing",
+            hidden = false,
+            units = units,
+        }
+
+        local grp = coalition.addGroup(spawn_country, Group.Category.GROUND, gt)
+        if grp and grp:getUnit(1) then
+            zone.gci_package_key = package_key or "control_only"
+            table.insert(zone.linked_groups, grp_name)
+            zone.linked_gci_group = grp_name
+            zone.gci_channel = ch
+
+            t.alive[ch]      = true
+            t.zone_name[ch]  = zone.name
+            t.group_name[ch] = grp_name
+            t.x[ch]          = origin.x
+            t.y[ch]          = origin.y
+            t.alive_count    = t.alive_count + 1
+
+            timer.scheduleFunction(function()
+                local g = Group.getByName(grp_name)
+                if g and g:isExist() then
+                    g:getController():setCommand({
+                        id = "ActivateGCI",
+                        params = {
+                            radius = Config.gci.radius,
+                            channel = ch,
+                        }
+                    })
+                end
+            end, {}, timer.getTime() + 2)
+            return true
+        end
+        return false
+    end
+
     ---@param zone ZoneHandler
     ---@param max_tries number|nil
     ---@param clear_radius number|nil
@@ -193,7 +556,8 @@ do
     end
 
     ---@param zone ZoneHandler
-    function UnitHandler.initZoneUnits(zone)
+    ---@param is_restore boolean|nil true when called from PersistenceManager:restoreState()
+    function UnitHandler.initZoneUnits(zone, is_restore)
         if not zone or zone.side == coalition.side.NEUTRAL then return end
         if zone.zone_type == nil then return end
 
@@ -214,6 +578,11 @@ do
                     MissionLogger:error("[UnitHandler] addGroup failed for ".. tostring(gt.name) .. " (" .. tostring(comp.country) .. ")")
                 end
             end
+        end
+
+        -- Don't restore dead units on mission load:
+        if not is_restore and UnitHandler.isDesignatedGCIZone(zone) then
+            UnitHandler.spawnGCIAtZone(zone, Config.gci.packages.control_only.units, nil, "control_only")
         end
 
         bumpZoneStat(zone, spawned_any)

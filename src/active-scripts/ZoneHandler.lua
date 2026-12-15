@@ -501,7 +501,17 @@ do
             stats.blue_zones = stats.blue_zones - 1
         end
 
-
+        if self.gci_channel then
+            UnitHandler.releaseGCIChannel(self.side, self.gci_channel)
+        end
+        if self.linked_gci_group then
+            local gci_grp = Group.getByName(self.linked_gci_group)
+            if gci_grp and gci_grp:isExist() then
+                gci_grp:destroy()
+            end
+        end
+        self.gci_channel = nil
+        self.linked_gci_group = nil
 
         self.side = side
         self.level = 1

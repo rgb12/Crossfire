@@ -1522,6 +1522,44 @@ Config = {
         max_aircraft_per_text = 6,
     },
 
+    -- (table)
+    gci = {
+        step_meters   = 110000, -- 110 km step down the conflict axis between main bases, to facilitate steady progress for the players
+        radius        = 200000, -- 200 km Lazur KRU datalink broadcast range
+        unit_type     = "GCI_station_MiG29",
+        package_keys = { "control_only", "backline_mr", "backline_lr", "frontline_buk" },
+        packages = {
+            control_only = {
+                name  = "Lazur GCI Control Station",
+                cost  = 750,
+                units = {},
+            },
+            backline_mr = {
+                name  = "GCI+RDR MED RNG (3x 1L13 300km)",
+                cost  = 1000,
+                units = { "1L13 EWR", "1L13 EWR", "1L13 EWR" },
+            },
+            backline_lr = {
+                name  = "GCI+RDR LNG RNG (3x 55G6 400km)",
+                cost  = 1500,
+                units = { "55G6 EWR", "55G6 EWR", "55G6 EWR" },
+            },
+            frontline_buk = {
+                name  = "Frontline - GCI+RDR+SAM (3x 9S18M1 120km + 2x Buk SAMs)",
+                cost  = 2500,
+                units = {
+                    "SA-11 Buk SR 9S18M1",
+                    "SA-11 Buk SR 9S18M1",
+                    "SA-11 Buk SR 9S18M1",
+                    "SA-11 Buk LN 9A310M1",
+                    "SA-11 Buk LN 9A310M1",
+                },
+            },
+        },
+        max_channels  = 20, -- MiG-29 has 20 channels KRU selector.
+        comms_mig29_only = false,   -- show Lazur GCI channels in Comms & Frequencies only for MiG-29 pilots
+    },
+
     -- -- (ignore)
     -- ATIS_enabled = false,
     -- -- (ignore)
