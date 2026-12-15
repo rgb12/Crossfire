@@ -25,6 +25,7 @@ do
         local player_name = unit:getPlayerName()
         if not player_name then return end
         local user_key = ExperienceManager.getUserKey(unit)
+        if not user_key then return end
 
         local setting = EWRS.saved_settings[user_key] or {}
         setting.enabled = enabled

@@ -12,16 +12,15 @@ do
     ---@field unclaimed_tokens number
     ---@field unclaimed_xp number
     ---@field stats table|nil
-    ---@field ucid string|nil DCS player ID the record belongs to (multiplayer only)
+    ---@field ucid string|nil
 
-    --- Keyed by user key: the player's UCID in multiplayer, the player name in single player
+    --- UCID in multiplayer, player name in single player
     ---@type UserData[]
     ExperienceManager.user_data = {}
 
     ExperienceManager.airbone_users = {}
 
-    -- [unit_name] = { name = player_name, key = user_key }, last key resolved for a slot.
-    -- Used when the server no longer lists the player (e.g. leave events on disconnect).
+    -- [unit_name] = { name = player_name, key = user_key }, resolved on birth
     ExperienceManager.unit_keys = {}
 
     ---@param unit Unit
@@ -33,47 +32,25 @@ do
         return nil
     end
 
-    --- Looks up the UCID of a connected player by name through the server's net API.
-    --- If several connected players share the name, only the one sitting in `unit`'s slot is
-    --- returned; without a slot match the result is left to the caller (see keyForName).
+    --- Scans the connected players for the one using this name (names are unique on the server)
     ---@param player_name string
-    ---@param unit Unit|nil
-    ---@return string|nil ucid the slot match, or the only player with that name
-    ---@return table matches [ucid] = true for every connected player with that name
-    ---@return boolean by_slot true when the result was confirmed by the unit's slot
-    local function findUcid(player_name, unit)
-        local matches = {}
+    ---@return string|nil ucid
+    local function findUcid(player_name)
         if type(net) ~= "table" or type(net.get_player_list) ~= "function"
-        or type(net.get_player_info) ~= "function" then return nil, matches, false end
+        or type(net.get_player_info) ~= "function" then return nil end
 
         local ok, list = pcall(net.get_player_list)
-        if not ok or type(list) ~= "table" then return nil, matches, false end
+        if not ok or type(list) ~= "table" then return nil end
 
-        local slot = nil
-        if unit and unit.getID then
-            local ok_id, id = pcall(unit.getID, unit)
-            if ok_id and id then slot = tostring(id) end
-        end
-
-        local first = nil
-        local count = 0
         for _, player_id in pairs(list) do
             local ok_name, name = pcall(net.get_player_info, player_id, 'name')
             if ok_name and name == player_name then
                 local ok_ucid, ucid = pcall(net.get_player_info, player_id, 'ucid')
-                if ok_ucid and type(ucid) == "string" and ucid ~= "" and not matches[ucid] then
-                    matches[ucid] = true
-                    count = count + 1
-                    first = first or ucid
-                    if slot then
-                        local ok_slot, player_slot = pcall(net.get_player_info, player_id, 'slot')
-                        if ok_slot and tostring(player_slot) == slot then return ucid, matches, true end
-                    end
-                end
+                if ok_ucid and type(ucid) == "string" and ucid ~= "" then return ucid end
+                return nil
             end
         end
-        if count == 1 then return first, matches, false end
-        return nil, matches, false
+        return nil
     end
 
     --- Moves a record saved under the player name (old saves) to the UCID key, once.
@@ -91,53 +68,44 @@ do
         MissionLogger:info("USER: moved saved data of " .. player_name .. " to their player ID")
     end
 
-    --- Returns the key player data is stored under: the UCID in multiplayer, the name otherwise
+    --- Returns the key player data is stored under: the UCID in multiplayer, the name otherwise.
+    --- The key is resolved once per unit (on birth) and cached, so later lookups are cheap and
+    --- still work after the player has disconnected.
     ---@param player_name string
-    ---@param unit Unit|nil the player's unit, if known
+    ---@param unit Unit the player's unit
+    ---@param refresh boolean|nil rescan the player list instead of trusting the cache
     ---@return string|nil
-    function ExperienceManager.keyForName(player_name, unit)
-        if type(player_name) ~= "string" or player_name == "" then return nil end
+    function ExperienceManager.keyForName(player_name, unit, refresh)
+        if type(player_name) ~= "string" or player_name == "" or not unit then return nil end
         local unit_name = safeUnitName(unit)
-
-        local ucid, matches, by_slot = findUcid(player_name, unit)
         local cached = unit_name and ExperienceManager.unit_keys[unit_name]
         if cached and cached.name ~= player_name then cached = nil end
+        if cached and not refresh then return cached.key end
 
-        if not by_slot and cached then
-            -- the slot check failed (player left the slot, disconnected, or a dynamic slot whose
-            -- net slot id differs): keep the key last resolved for this unit if that player is
-            -- still listed under the name, or if the slot itself had confirmed it
-            if matches[cached.key] or cached.by_slot then
-                return cached.key
-            end
-        end
+        local ucid = findUcid(player_name)
         if not ucid then
-            -- single player, player not listed, or several players share the name: never pick one
+            -- single player, or the player is no longer listed (disconnected)
             if cached then return cached.key end
             return player_name
         end
 
         if unit_name then
-            ExperienceManager.unit_keys[unit_name] = { name = player_name, key = ucid, by_slot = by_slot }
+            ExperienceManager.unit_keys[unit_name] = { name = player_name, key = ucid }
         end
-        local unique = 0
-        for _ in pairs(matches) do unique = unique + 1 end
-        if unique == 1 then
-            adoptLegacyRecord(ExperienceManager.user_data, ucid, player_name)
-            adoptLegacyRecord(EWRS and EWRS.saved_settings, ucid, player_name)
-        end
+        adoptLegacyRecord(ExperienceManager.user_data, ucid, player_name)
+        adoptLegacyRecord(EWRS and EWRS.saved_settings, ucid, player_name)
 
-        -- name is kept for display (and the AI commander)
         local user = ExperienceManager.user_data[ucid]
         if user then user.name = player_name end
         return ucid
     end
 
     ---@param unit Unit
+    ---@param refresh boolean|nil rescan the player list instead of trusting the cache
     ---@return string|nil
-    function ExperienceManager.getUserKey(unit)
+    function ExperienceManager.getUserKey(unit, refresh)
         if not unit or not unit.getPlayerName then return nil end
-        return ExperienceManager.keyForName(unit:getPlayerName(), unit)
+        return ExperienceManager.keyForName(unit:getPlayerName(), unit, refresh)
     end
 
     ---@type number
@@ -276,6 +244,7 @@ do
 
         local player_name = unit:getPlayerName()
         local user_key = ExperienceManager.getUserKey(unit)
+        if not user_key then return end
         local airtime = ExperienceManager:getAirtime(user_key, landing_time)
         local airtime_xp_bonus = fetchAirtimeBonus(airtime)
 
@@ -306,6 +275,12 @@ do
     end
 
     function ExperienceManager.EventHandler:onEvent(event)
+
+        if (event.id == world.event.S_EVENT_BIRTH or event.id == world.event.S_EVENT_PLAYER_ENTER_UNIT)
+        and event.initiator and event.initiator.getPlayerName and event.initiator:getPlayerName() then
+            ExperienceManager.getUserKey(event.initiator, true)
+        end
+
         if not Config.reward_system.enable then return end
 
         -- Stats: airframe lost / player left slot
@@ -314,7 +289,9 @@ do
         or event.id == world.event.S_EVENT_PLAYER_LEAVE_UNIT)
         and event.initiator and event.initiator.getPlayerName and event.initiator:getPlayerName() then
             local user_key = ExperienceManager.getUserKey(event.initiator)
-            if event.id == world.event.S_EVENT_PLAYER_LEAVE_UNIT and not event.initiator:inAir() then
+            if not user_key then
+                -- no key, nothing to record
+            elseif event.id == world.event.S_EVENT_PLAYER_LEAVE_UNIT and not event.initiator:inAir() then
                 ExperienceManager:flushPlaytime(user_key, true)
                 ExperienceManager.session_tick[user_key] = nil
             elseif event.id == world.event.S_EVENT_PLAYER_LEAVE_UNIT then
@@ -374,6 +351,7 @@ do
             if event.initiator and event.initiator.getPlayerName and event.initiator:getPlayerName() then
                 local player_name=event.initiator:getPlayerName()
                 local user_key = ExperienceManager.getUserKey(event.initiator)
+                if not user_key then return end
                 -- keep take off time if the sortie hasnt ended at a friendly base
                 if not ExperienceManager.airbone_users[user_key] then
                     ExperienceManager.airbone_users[user_key] = {
@@ -467,7 +445,8 @@ do
         if not (unit.getPlayerName and unit:getPlayerName()) then return end
 
         local user_name = unit:getPlayerName()
-        local user_key = ExperienceManager.getUserKey(unit)
+        local user_key = ExperienceManager.getUserKey(unit, true)
+        if not user_key then return end
         local user_id = unit:getID()
 
         if not ExperienceManager.user_data[user_key] then
@@ -499,8 +478,9 @@ do
 
     ---@param unit Unit
     function ExperienceManager:delUser(unit)
-        if not (unit.getPlayerName and unit:getPlayerName()) then return end
-        ExperienceManager.user_data[ExperienceManager.getUserKey(unit)] = nil
+        local user_key = ExperienceManager.getUserKey(unit)
+        if not user_key then return end
+        ExperienceManager.user_data[user_key] = nil
     end
 
     ---@param unit Unit

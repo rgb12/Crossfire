@@ -401,7 +401,7 @@ end
 ---@param weapon Weapon
 ---@param player_name string|nil
 ---@param side number|nil
----@param user_key string|nil player data key (see ExperienceManager.getUserKey)
+---@param user_key string|nil
 function moabTrackWeapon(weapon, player_name, side, user_key)
     local last = weapon:getPoint()
     timer.scheduleFunction(function(_, time)
@@ -531,7 +531,7 @@ end
 ---@param gz table vec3 ground zero
 ---@param player_name string|nil player credited with enemy kills (nil = no XP, e.g. Jupiter)
 ---@param side number|nil coalition of the dropper, used to decide what counts as an enemy
----@param user_key string|nil player data key (see ExperienceManager.getUserKey)
+---@param user_key string|nil
 function moabDetonate(gz, player_name, side, user_key)
     local now = timer.getTime()
     MissionLogger:info(string.format("MOAB detonation at x=%.0f z=%.0f (player: %s)", gz.x, gz.z, tostring(player_name)))
