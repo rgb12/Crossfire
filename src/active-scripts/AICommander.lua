@@ -188,7 +188,7 @@ do
         self.active_hunts[hunter_group:getName()] = { target = target_name, side = side }
         MissionLogger:info(string.format("[HUNT] %s %s tasked to hunt player '%s' (%d unclaimed XP)",
             utils.coalitionToString(side), hunter_group:getName(), target_name,
-            (ExperienceManager.user_data[target_name] and ExperienceManager.user_data[target_name].unclaimed_xp) or 0))
+            (ExperienceManager:fetchUser(target_unit) or {}).unclaimed_xp or 0))
         return true
     end
 
