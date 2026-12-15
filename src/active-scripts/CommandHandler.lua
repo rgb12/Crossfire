@@ -290,10 +290,13 @@ do
             end
         end
 
-        local is_fulcrum = player_unit
-            and player_unit:getTypeName() == (Stocks.Aircraft.MIG29_FULCRUM or "MiG-29 Fulcrum")
+        local show_gci = true
+        if Config.gci and Config.gci.comms_mig29_only then
+            show_gci = (player_unit ~= nil)
+                and (player_unit:getTypeName() == (Stocks.Aircraft.MIG29_FULCRUM or "MiG-29 Fulcrum"))
+        end
 
-        if is_fulcrum and player_unit:isExist() then
+        if show_gci and player_unit and player_unit:isExist() then
             local tracker = UnitHandler.gci_trackers[side]
             local p_pos = player_unit:getPoint()
             local px, pz = p_pos.x, p_pos.z
