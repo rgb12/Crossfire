@@ -537,7 +537,7 @@ function Jupiter:onEvent(event)
             local added_supplies = tonumber(param1) or 1000
             local closest_zone, dist = getClosestZone(vec3)
             if closest_zone and dist <= 10000 then
-                closest_zone.local_supplies = closest_zone.local_supplies + added_supplies
+                closest_zone.local_supplies = (closest_zone.local_supplies or 0) + added_supplies
                 cmd_executed = true
                 trigger.action.outText("Jupiter: Added "..added_supplies.." to "..closest_zone.name, 5)
             else

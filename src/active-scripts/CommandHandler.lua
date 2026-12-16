@@ -282,6 +282,149 @@ do
             end
         end
 
+        -- 5. Lazur GCI (KRU) Stations (full-fidelity MiG-29 Fulcrum only)
+        local player_unit = nil
+        for _, u in ipairs(coalition.getPlayers(side) or {}) do
+            if u and u:isExist() then
+                local g = u:getGroup()
+                if g and g:getID() == group_id then
+                    player_unit = u
+                    break
+                end
+            end
+        end
+
+        local show_gci = true
+        if Config.gci and Config.gci.comms_mig29_only then
+            show_gci = (player_unit ~= nil)
+                and (player_unit:getTypeName() == (Stocks.Aircraft.MIG29_FULCRUM or "MiG-29 Fulcrum"))
+        end
+
+        if show_gci and player_unit and player_unit:isExist() then
+            local tracker = UnitHandler.gci_trackers[side]
+            local p_pos = player_unit:getPoint()
+            local px, pz = p_pos.x, p_pos.z
+
+            local home_base    = (side == coalition.side.BLUE) and blue_airbase or red_airbase
+            local hostile_base = (side == coalition.side.BLUE) and red_airbase or blue_airbase
+
+            if home_base and hostile_base and home_base.zone and hostile_base.zone and tracker and tracker.alive_count > 0 then
+                local function getBaseCode(z)
+                    local clean = string.upper(z.airbase_name or z.name or "BAS")
+                    clean = clean:gsub("%s+A[FB]B?$", ""):gsub("%s+AIRBASE$", ""):gsub("[^%a]", "")
+                    return (#clean >= 3) and clean:sub(1, 3) or "BAS"
+                end
+
+                local code_hostile = getBaseCode(hostile_base)
+                local code_home    = getBaseCode(home_base)
+                if code_hostile == code_home then
+                    code_hostile = string.upper((hostile_base.name or "H"):gsub("[^%a]", "")):sub(1, 4)
+                    code_home    = string.upper((home_base.name or "B"):gsub("[^%a]", "")):sub(1, 4)
+                end
+
+                local hx, hz = hostile_base.zone.point.x, hostile_base.zone.point.z
+                local bx, bz = home_base.zone.point.x, home_base.zone.point.z
+
+                local function calcBR(from_x, from_z, to_x, to_z)
+                    local dx = to_x - from_x
+                    local dz = to_z - from_z
+                    local dist_km = math.floor(math.sqrt(dx * dx + dz * dz) / 1000 + 0.5)
+                    ---@diagnostic disable-next-line: deprecated
+                    local brg = math.floor((math.deg(math.atan2(dz, dx)) % 360) + 0.5)
+                    if brg == 0 then brg = 360 end
+                    return string.format("%03d/%dkm", brg, dist_km), dist_km
+                end
+
+                -- True if station K lies within a +/- 45 deg forward cone from player P toward destination D
+                local function isBetween(kx, kz, dest_x, dest_z)
+                    local pdx, pdz = dest_x - px, dest_z - pz
+                    local pkx, pkz = kx - px, kz - pz
+                    local kdx, kdz = dest_x - kx, dest_z - kz
+                    local dist_pd = math.sqrt(pdx * pdx + pdz * pdz)
+                    local dist_pk = math.sqrt(pkx * pkx + pkz * pkz)
+                    local dist_kd = math.sqrt(kdx * kdx + kdz * kdz)
+                    if dist_pd < 1000 or dist_pk < 100 then return false end
+                    if dist_kd >= dist_pd then return false end
+                    local cos_angle = (pdx * pkx + pdz * pkz) / (dist_pd * dist_pk)
+                    return cos_angle >= 0.7071
+                end
+
+                -- Conflict axis vector pointing from Home -> Hostile
+                local axis_x, axis_z = hx - bx, hz - bz
+                local toward_hostile = {}
+                local toward_home    = {}
+
+                for ch = 1, 20 do
+                    if tracker.alive[ch] then
+                        local grp = Group.getByName(tracker.group_name[ch])
+                        local kru = grp and grp:isExist() and grp:getUnit(1)
+                        if kru and kru:isExist() and kru:getLife() > 0 then
+                            local kx, kz = tracker.x[ch], tracker.y[ch]
+                            local br_player, dist_player = calcBR(px, pz, kx, kz)
+                            local br_from_hostile, _     = calcBR(hx, hz, kx, kz)
+                            local br_from_home, _        = calcBR(bx, bz, kx, kz)
+
+                            local is_active, radar_cnt = UnitHandler.checkGCIRadarCoverage(side, kx, kz)
+                            local status_str = is_active
+                                and string.format("[ACTIVE - %d radars]", radar_cnt)
+                                or string.format("[INACTIVE - %d/3 radars]", radar_cnt)
+
+                            local entry = {
+                                ch              = ch,
+                                dist_player     = dist_player,
+                                br_player       = br_player,
+                                br_from_hostile = br_from_hostile,
+                                br_from_home    = br_from_home,
+                                between_hostile = isBetween(kx, kz, hx, hz),
+                                between_home    = isBetween(kx, kz, bx, bz),
+                                status_str      = status_str,
+                            }
+
+                            local pkx, pkz = kx - px, kz - pz
+                            local proj = pkx * axis_x + pkz * axis_z
+                            if proj >= 0 then
+                                table.insert(toward_hostile, entry)
+                            else
+                                table.insert(toward_home, entry)
+                            end
+                        else
+                            UnitHandler.releaseGCIChannel(side, ch)
+                        end
+                    end
+                end
+
+                local function sortByRange(a, b)
+                    if a.dist_player == b.dist_player then return a.ch < b.ch end
+                    return a.dist_player < b.dist_player
+                end
+                table.sort(toward_hostile, sortByRange)
+                table.sort(toward_home, sortByRange)
+
+                if #toward_hostile > 0 or #toward_home > 0 then
+                    table.insert(lines, "")
+                    table.insert(lines, "Lazur GCI (KRU):")
+
+                    if #toward_hostile > 0 then
+                        table.insert(lines, "Towards " .. code_hostile .. ":")
+                        for _, s in ipairs(toward_hostile) do
+                            local tag = s.between_hostile and (" [Between You & " .. code_hostile .. "]") or ""
+                            table.insert(lines, string.format("KRU#%d %s | %s | %s From %s | %s From %s%s",
+                                s.ch, s.status_str, s.br_player, s.br_from_hostile, code_hostile, s.br_from_home, code_home, tag))
+                        end
+                    end
+
+                    if #toward_home > 0 then
+                        table.insert(lines, "Towards " .. code_home .. ":")
+                        for _, s in ipairs(toward_home) do
+                            local tag = s.between_home and (" [Between You & " .. code_home .. "]") or ""
+                            table.insert(lines, string.format("KRU#%d %s | %s | %s From %s | %s From %s%s",
+                                s.ch, s.status_str, s.br_player, s.br_from_hostile, code_hostile, s.br_from_home, code_home, tag))
+                        end
+                    end
+                end
+            end
+        end
+
         trigger.action.outTextForGroup(group_id, table.concat(lines, "\n"), 25)
         trigger.action.outSoundForGroup(group_id, "Radio squelch.ogg")
     end
@@ -1555,6 +1698,60 @@ do
             end
         end
 
+        local function executeDeployGCIRequest(u, to_zone, pkg_key, pkg)
+            if not to_zone or to_zone.side ~= side then
+                trigger.action.outTextForGroup(gr_id, "Request rejected, target area is no longer friendly.", 8)
+                trigger.action.outSoundForGroup(gr_id, "Radio squelch.ogg")
+                return
+            end
+
+            local cost = pkg.cost
+            local supply_zone = closestSuppliedAirbase(to_zone, cost)
+            if not supply_zone then
+                trigger.action.outTextForGroup(gr_id, "Request rejected, no coalition airbase has " .. cost .. " supplies.", 10)
+                trigger.action.outSoundForGroup(gr_id, "Radio squelch.ogg")
+                return
+            end
+
+            if pkg.radar_only then
+                if not checkSupplies(u, cost, supply_zone) then return end
+
+                if UnitHandler.spawnDispersedPackageAtZone(to_zone, pkg.units, "RDR") ~= nil then
+                    deductSupplies(u, cost, supply_zone)
+                    trigger.action.outTextForCoalition(side, string.format("SITREP: %s deployed at %s (%d supplies used from %s).", pkg.name, to_zone.name, cost, supply_zone.name), 10)
+                    trigger.action.outSoundForCoalition(side, "radio_txrx.ogg")
+                else
+                    trigger.action.outTextForGroup(gr_id, "Request rejected, radar deployment failed at " .. to_zone.name .. ".", 10)
+                    trigger.action.outSoundForGroup(gr_id, "Radio squelch.ogg")
+                end
+                return
+            end
+
+            if UnitHandler.isZoneGCIAlive(to_zone) then
+                trigger.action.outTextForGroup(gr_id, "Request rejected, " .. to_zone.name .. " already has an active Lazur GCI station (CH " .. tostring(to_zone.gci_channel) .. ").", 8)
+                trigger.action.outSoundForGroup(gr_id, "Radio squelch.ogg")
+                return
+            end
+
+            if not UnitHandler.allocateGCIChannel(to_zone) then
+                trigger.action.outTextForGroup(gr_id, "Request rejected, no free KRU channels available for this sector.", 10)
+                trigger.action.outSoundForGroup(gr_id, "Radio squelch.ogg")
+                return
+            end
+
+            if not checkSupplies(u, cost, supply_zone) then return end
+
+            if UnitHandler.spawnGCIAtZone(to_zone, pkg.units, nil, pkg_key) then
+                deductSupplies(u, cost, supply_zone)
+                trigger.action.outTextForCoalition(side, string.format("SITREP: %s deployed at %s on Channel %d (%d supplies used from %s).", pkg.name, to_zone.name, to_zone.gci_channel or 0, cost, supply_zone.name), 10)
+                trigger.action.outSoundForCoalition(side, "radio_txrx.ogg")
+                CommandHandler.requestMenuRefresh(side)
+            else
+                trigger.action.outTextForGroup(gr_id, "Request rejected, GCI deployment failed at " .. to_zone.name .. ".", 10)
+                trigger.action.outSoundForGroup(gr_id, "Radio squelch.ogg")
+            end
+        end
+
         ---@param additional_check_function function
         ---@param execute_function function
         local function buildZoneCommandList(additional_check_function, execute_function)
@@ -1718,6 +1915,43 @@ do
                     createSelectAreaMenu(commands, "No active enemy SAM sectors are currently identified.")
                 end,
                 arg = nil
+            },
+            {
+                name = "Request Lazur GCI",
+                submenu = (function()
+                    local pkg_keys = Config.gci.package_keys
+                    local items = {}
+                    for _, pkg_key in ipairs(pkg_keys) do
+                        local pkg = Config.gci.packages[pkg_key]
+                        if pkg then
+                            table.insert(items, {
+                                name = string.format("%s (%d)", pkg.name, pkg.cost),
+                                func = function()
+                                    local commands = buildZoneCommandList(function(zone)
+                                        local is_valid_type = (zone.zone_type == ZoneTypes.AIRBASE
+                                            or zone.zone_type == ZoneTypes.EWSITE
+                                            or zone.zone_type == ZoneTypes.COMMS
+                                            or zone.zone_type == ZoneTypes.FARP
+                                            or zone.zone_type == ZoneTypes.ROADBASE)
+                                        if zone.side ~= side or not is_valid_type then
+                                            return false
+                                        end
+                                        if pkg.radar_only then
+                                            return true
+                                        end
+                                        return not UnitHandler.isZoneGCIAlive(zone)
+                                            and UnitHandler.allocateGCIChannel(zone) ~= nil
+                                    end, function(u, z)
+                                        executeDeployGCIRequest(u, z, pkg_key, pkg)
+                                    end)
+                                    createSelectAreaMenu(commands, "No eligible friendly sectors available for Lazur GCI deployment.")
+                                end,
+                                arg = nil,
+                            })
+                        end
+                    end
+                    return items
+                end)(),
             },
         }
 

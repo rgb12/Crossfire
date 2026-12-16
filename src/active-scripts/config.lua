@@ -1522,6 +1522,84 @@ Config = {
         max_aircraft_per_text = 6,
     },
 
+    -- (table)
+    gci = {
+        step_meters   = 90000, -- 90 km step down the conflict axis between main bases, to facilitate steady progress for the players
+        axis_centerline_max_cross_offset = 55000, -- Max distance from the axis of conflict for GCI autospawning on capture zone selection.
+        package_keys = { "control_only", "backline_mr", "backline_lr", "frontline_buk", "rdr_9s18m1", "rdr_1l13", "rdr_55g6", },
+        packages = {
+            control_only = {
+                name  = "Lazur GCI Control Station",
+                cost  = 750,
+                units = {},
+            },
+            backline_mr = {
+                name  = "GCI+RDR MED RNG (3x 1L13 300km)",
+                cost  = 1000,
+                units = { "1L13 EWR", "1L13 EWR", "1L13 EWR" },
+            },
+            backline_lr = {
+                name  = "GCI+RDR LNG RNG (3x 55G6 400km)",
+                cost  = 1500,
+                units = { "55G6 EWR", "55G6 EWR", "55G6 EWR" },
+            },
+            frontline_buk = {
+                name  = "Frontline - GCI+RDR+SAM (3x 9S18M1 120km + 2x Buk SAMs)",
+                cost  = 2500,
+                units = {
+                    "SA-11 Buk SR 9S18M1",
+                    "SA-11 Buk SR 9S18M1",
+                    "SA-11 Buk SR 9S18M1",
+                    "SA-11 Buk LN 9A310M1",
+                    "SA-11 Buk LN 9A310M1",
+                },
+            },
+            rdr_9s18m1 = {
+                name       = "RDR SA-11 Buk SR 9S18M1 (120km)",
+                cost       = 240,
+                radar_only = true,
+                units      = { "SA-11 Buk SR 9S18M1" },
+            },
+            rdr_1l13 = {
+                name       = "RDR 1L13 EWR (300km)",
+                cost       = 360,
+                radar_only = true,
+                units      = { "1L13 EWR" },
+            },
+            rdr_55g6 = {
+                name       = "RDR 55G6 EWR (400km)",
+                cost       = 520,
+                radar_only = true,
+                units      = { "55G6 EWR" },
+            },
+        },
+        comms_mig29_only = false,   -- show Lazur GCI channels in Comms & Frequencies only for MiG-29 pilots
+
+        -- The "variables" below are constants. Do not change them unless there is a respective change in the game's core files.
+        --
+        -- This is the list of Lazur GCI KRU compatible radars. Lazur control unit connects automatically to the best 3 of them.
+        -- We need this list because Comms & Frequencies looks for these radars to display which GCI units are active. This prevents confusion for players.
+        -- This is used to search for radars, so it should not be changed from a hash map to an array of strings. Hash map lookups are O(1), string searches are O(n).
+        compatible_radars = {
+            ["p-14 s-200 sr"]              = true, -- П-14 (С-200 / Tall King) - 400 km
+            ["RLS_19J6"]                   = true, -- 19Ж6 (СТ-68У / Tin Shield, С-300 / С-200) - 150 km
+            ["p-19 s-125 sr"]              = true, -- П-19 (С-75 / С-125 / С-200 Flat Face) - 160 km
+            ["FPS-117"]                    = true, -- FPS-117 / FPS-177 (в т.ч. купольная) - 460 km
+            ["FPS-117 ECS"]                = true, -- FPS-117 / FPS-177 (в т.ч. купольная) - 460 km
+            ["FPS-117 Dome"]               = true, -- FPS-117 / FPS-177 (в т.ч. купольная) - 460 km
+            ["55G6 EWR"]                   = true, -- 55Ж6 Небо-У (Tall Rack) - 400 km
+            ["1L13 EWR"]                   = true, -- 1Л13 Небо-СВ (Box Spring) - 300 km
+            ["CHAP_IRISTSLM_STR"]          = true, -- IRIS-T РЛС (Currenthill TRML-4D) - 250 km
+            ["Patriot str"]                = true, -- Patriot РПН (AN/MPQ-53) - 200 km
+            ["S-300PS 64H6E sr"]           = true, -- С-300 РЛО 64Н6Е (Big Bird) - 160 km
+            ["SA-11 Buk SR 9S18M1"]        = true, -- Бук СОЦ 9С18М1 Купол (Snow Drift) - 120 km
+        },
+        min_required_radars = 3, -- Lazur GCI KRU control station requires a minimum of 3 radars within 200 km range.
+        max_channels  = 20, -- MiG-29 has 20 channels KRU selector.
+        radius        = 200000, -- 200 km Lazur KRU datalink broadcast range
+        unit_type     = "GCI_station_MiG29",
+    },
+
     -- -- (ignore)
     -- ATIS_enabled = false,
     -- -- (ignore)

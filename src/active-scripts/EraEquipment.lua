@@ -1663,10 +1663,10 @@ Stocks.EquipmentData = {
         [Stocks.Equipment.AIM_7P                     ] = { stock_type = StockTypes.AIR_AIR_LONG_RANGE, base_qty = 22, eras = { Eras.LATECOLDWAR, Eras.MODERN } },
         [Stocks.Equipment.MICA_RF                    ] = { stock_type = StockTypes.AIR_AIR_LONG_RANGE, base_qty = 10, eras = { Eras.MODERN } },
         [Stocks.Equipment.PL_12                      ] = { stock_type = StockTypes.AIR_AIR_LONG_RANGE, base_qty = 12, eras = { Eras.MODERN } },
-        [Stocks.Equipment.R27ER                      ] = { stock_type = StockTypes.AIR_AIR_LONG_RANGE, base_qty = 20, eras = { Eras.MODERN } },
-        [Stocks.Equipment.R27ET                      ] = { stock_type = StockTypes.AIR_AIR_LONG_RANGE, base_qty = 18, eras = { Eras.MODERN } },
-        [Stocks.Equipment.R_27R                      ] = { stock_type = StockTypes.AIR_AIR_LONG_RANGE, base_qty = 12, eras = { Eras.MODERN } },
-        [Stocks.Equipment.R_27T                      ] = { stock_type = StockTypes.AIR_AIR_LONG_RANGE, base_qty = 12, eras = { Eras.MODERN } },
+        [Stocks.Equipment.R27ER                      ] = { stock_type = StockTypes.AIR_AIR_LONG_RANGE, base_qty = 20, eras = { Eras.LATECOLDWAR, Eras.MODERN } },
+        [Stocks.Equipment.R27ET                      ] = { stock_type = StockTypes.AIR_AIR_LONG_RANGE, base_qty = 18, eras = { Eras.LATECOLDWAR, Eras.MODERN } },
+        [Stocks.Equipment.R_27R                      ] = { stock_type = StockTypes.AIR_AIR_LONG_RANGE, base_qty = 12, eras = { Eras.LATECOLDWAR, Eras.MODERN } },
+        [Stocks.Equipment.R_27T                      ] = { stock_type = StockTypes.AIR_AIR_LONG_RANGE, base_qty = 12, eras = { Eras.LATECOLDWAR, Eras.MODERN } },
         [Stocks.Equipment.R_77                       ] = { stock_type = StockTypes.AIR_AIR_LONG_RANGE, base_qty = 12, eras = { Eras.MODERN } },
         [Stocks.Equipment.SD_10                      ] = { stock_type = StockTypes.AIR_AIR_LONG_RANGE, base_qty = 12, eras = { Eras.MODERN } },
         [Stocks.Equipment.SUPER_530D                 ] = { stock_type = StockTypes.AIR_AIR_LONG_RANGE, base_qty = 12, eras = { Eras.LATECOLDWAR, Eras.MODERN } },
@@ -2269,7 +2269,6 @@ local MIG29_STORES = {
     Stocks.Equipment.R27ET,
     Stocks.Equipment.R_27R,
     Stocks.Equipment.R_27T,
-    Stocks.Equipment.S8_KOM_80MM_HEAT,
 
     -- Rockets
     Stocks.Equipment.S24B,
@@ -3405,6 +3404,9 @@ Stocks.GroundUnits = {
     EWR_55G6   = { type = "55G6 EWR",  role = "EWR", countries = { 0, 81 }, era_min = Eras.LATECOLDWAR, era_max = Eras.MODERN },
     EWR_1L13   = { type = "1L13 EWR",  role = "EWR", countries = { 0, 81 }, era_min = Eras.LATECOLDWAR, era_max = Eras.MODERN },
     EWR_FPS117 = { type = "FPS-117",   role = "EWR", countries = { 2, 4, 6, 20, 80 }, era_min = Eras.MODERN, era_max = Eras.MODERN },
+
+    -- ===================== GCI =====================
+    GCI_MIG29   = { type = "GCI_station_MiG29",  role = "GCI", countries = { 0, 81 }, era_min = Eras.LATECOLDWAR, era_max = Eras.MODERN },
 
     -- ===================== TANKS =====================
     TANK_T55   = { type = "T-55",   role = "TANK", countries = { 0, 17, 81 }, era_min = Eras.EARLYCOLDWAR, era_max = Eras.EARLYCOLDWAR },
