@@ -1526,7 +1526,7 @@ Config = {
     gci = {
         step_meters   = 90000, -- 90 km step down the conflict axis between main bases, to facilitate steady progress for the players
         axis_centerline_max_cross_offset = 55000, -- Max distance from the axis of conflict for GCI autospawning on capture zone selection.
-        package_keys = { "control_only", "backline_mr", "backline_lr", "frontline_buk" },
+        package_keys = { "control_only", "backline_mr", "backline_lr", "frontline_buk", "rdr_9s18m1", "rdr_1l13", "rdr_55g6", },
         packages = {
             control_only = {
                 name  = "Lazur GCI Control Station",
@@ -1553,6 +1553,24 @@ Config = {
                     "SA-11 Buk LN 9A310M1",
                     "SA-11 Buk LN 9A310M1",
                 },
+            },
+            rdr_9s18m1 = {
+                name       = "RDR SA-11 Buk SR 9S18M1 (120km)",
+                cost       = 240,
+                radar_only = true,
+                units      = { "SA-11 Buk SR 9S18M1" },
+            },
+            rdr_1l13 = {
+                name       = "RDR 1L13 EWR (300km)",
+                cost       = 360,
+                radar_only = true,
+                units      = { "1L13 EWR" },
+            },
+            rdr_55g6 = {
+                name       = "RDR 55G6 EWR (400km)",
+                cost       = 520,
+                radar_only = true,
+                units      = { "55G6 EWR" },
             },
         },
         comms_mig29_only = false,   -- show Lazur GCI channels in Comms & Frequencies only for MiG-29 pilots

@@ -1695,6 +1695,28 @@ do
                 return
             end
 
+            local cost = pkg.cost
+            local supply_zone = closestSuppliedAirbase(to_zone, cost)
+            if not supply_zone then
+                trigger.action.outTextForGroup(gr_id, "Request rejected, no coalition airbase has " .. cost .. " supplies.", 10)
+                trigger.action.outSoundForGroup(gr_id, "Radio squelch.ogg")
+                return
+            end
+
+            if pkg.radar_only then
+                if not checkSupplies(u, cost, supply_zone) then return end
+
+                if UnitHandler.spawnDispersedPackageAtZone(to_zone, pkg.units, "RDR") ~= nil then
+                    deductSupplies(u, cost, supply_zone)
+                    trigger.action.outTextForCoalition(side, string.format("SITREP: %s deployed at %s (%d supplies used from %s).", pkg.name, to_zone.name, cost, supply_zone.name), 10)
+                    trigger.action.outSoundForCoalition(side, "radio_txrx.ogg")
+                else
+                    trigger.action.outTextForGroup(gr_id, "Request rejected, radar deployment failed at " .. to_zone.name .. ".", 10)
+                    trigger.action.outSoundForGroup(gr_id, "Radio squelch.ogg")
+                end
+                return
+            end
+
             if UnitHandler.isZoneGCIAlive(to_zone) then
                 trigger.action.outTextForGroup(gr_id, "Request rejected, " .. to_zone.name .. " already has an active Lazur GCI station (CH " .. tostring(to_zone.gci_channel) .. ").", 8)
                 trigger.action.outSoundForGroup(gr_id, "Radio squelch.ogg")
@@ -1703,14 +1725,6 @@ do
 
             if not UnitHandler.allocateGCIChannel(to_zone) then
                 trigger.action.outTextForGroup(gr_id, "Request rejected, no free KRU channels available for this sector.", 10)
-                trigger.action.outSoundForGroup(gr_id, "Radio squelch.ogg")
-                return
-            end
-
-            local cost = pkg.cost
-            local supply_zone = closestSuppliedAirbase(to_zone, cost)
-            if not supply_zone then
-                trigger.action.outTextForGroup(gr_id, "Request rejected, no coalition airbase has " .. cost .. " supplies.", 10)
                 trigger.action.outSoundForGroup(gr_id, "Radio squelch.ogg")
                 return
             end
@@ -1904,14 +1918,19 @@ do
                                 name = string.format("%s (%d)", pkg.name, pkg.cost),
                                 func = function()
                                     local commands = buildZoneCommandList(function(zone)
-                                        return zone.side == side
-                                            and not UnitHandler.isZoneGCIAlive(zone)
+                                        local is_valid_type = (zone.zone_type == ZoneTypes.AIRBASE
+                                            or zone.zone_type == ZoneTypes.EWSITE
+                                            or zone.zone_type == ZoneTypes.COMMS
+                                            or zone.zone_type == ZoneTypes.FARP
+                                            or zone.zone_type == ZoneTypes.ROADBASE)
+                                        if zone.side ~= side or not is_valid_type then
+                                            return false
+                                        end
+                                        if pkg.radar_only then
+                                            return true
+                                        end
+                                        return not UnitHandler.isZoneGCIAlive(zone)
                                             and UnitHandler.allocateGCIChannel(zone) ~= nil
-                                            and (zone.zone_type == ZoneTypes.AIRBASE
-                                                or zone.zone_type == ZoneTypes.EWSITE
-                                                or zone.zone_type == ZoneTypes.COMMS
-                                                or zone.zone_type == ZoneTypes.FARP
-                                                or zone.zone_type == ZoneTypes.ROADBASE)
                                     end, function(u, z)
                                         executeDeployGCIRequest(u, z, pkg_key, pkg)
                                     end)

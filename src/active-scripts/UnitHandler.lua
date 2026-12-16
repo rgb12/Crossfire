@@ -234,69 +234,32 @@ do
         return true
     end
 
+    --- Finds `count` terrain-valid, non-runway, mutually separated points inside `zone`
+    --- dispersed radially around `anchor_pt` (`{ x = ..., y = ... }` vec2).
     ---@param zone ZoneHandler
-    ---@param extra_unit_types string[]|nil additional escort/radar units to spawn around the KRU
-    ---@param forced_channel number|nil optional channel override for persistence restore
-    ---@param package_key string|nil optional Config.gci.packages key for persistence restore
-    ---@return boolean spawned
-    function UnitHandler.spawnGCIAtZone(zone, extra_unit_types, forced_channel, package_key)
-        if not zone or zone.side == coalition.side.NEUTRAL then return false end
-        if UnitHandler.isZoneGCIAlive(zone) then return false end
+    ---@param anchor_pt vec2
+    ---@param count number
+    ---@return vec2[] points
+    function UnitHandler.findDispersedPointsInZone(zone, anchor_pt, count)
+        local results = {}
+        if not count or count <= 0 then return results end
 
-        local t = UnitHandler.gci_trackers[zone.side]
-        if not t or t.alive_count >= MAX_GCI_CHANNELS then return false end
-
-        local ch = forced_channel
-        if ch then
-            if t.alive[ch] then ch = UnitHandler.allocateGCIChannel(zone) end
-        else
-            ch = UnitHandler.allocateGCIChannel(zone)
-        end
-        if not ch then return false end
-
-        local spawn_country = (zone.side == coalition.side.BLUE) and country.id.CJTF_BLUE or country.id.CJTF_RED
-        local origin = UnitHandler.findClearPoint(zone)
-        local side_tag = (zone.side == coalition.side.RED) and "RED" or "BLUE"
-        local grp_name = string.format("%s GCI %s_%d_%d", side_tag, zone.name, math.floor(timer.getTime()), math.random(1000, 9999))
-
-        -- Face radars/launchers toward the enemy main airbase
-        local enemy_main = (zone.side == coalition.side.RED) and blue_airbase or red_airbase
-        local facing = (enemy_main and enemy_main.zone)
-            and (math.atan2(enemy_main.zone.point.z - origin.y, enemy_main.zone.point.x - origin.x) % (2 * math.pi))
-            or (math.random() * 2 * math.pi)
-
-        -- Unit 1 is ALWAYS the KRU control unit so ActivateGCI binds cleanly
-        local units = {
-            {
-                type = Config.gci.unit_type,
-                name = grp_name .. "_u1",
-                unitId = mist.getNextUnitId(),
-                x = origin.x,
-                y = origin.y,
-                heading = facing,
-                skill = Config.ground_units_skill or "High",
-                playerCanDrive = true,
-            }
-        }
-
-        -- Disperse escort radars/SAMs realistically inside the zone (up to 900 m, clamped to zone radius - 40 m)
-        local extras = extra_unit_types or {}
-        local placed = { { x = origin.x, y = origin.y } }
+        local placed = { { x = anchor_pt.x, y = anchor_pt.y } }
         local zone_r = (zone.zone and zone.zone.radius) or 1000
         local max_r  = math.max(120, math.min(900, zone_r - 40))
         local min_r  = math.min(350, math.floor(max_r * 0.45))
         local min_sep = math.min(250, math.floor(max_r * 0.4))
         local min_sep_sq = min_sep * min_sep
 
-        for i, u_type in ipairs(extras) do
-            local base_angle = ((i - 1) / math.max(1, #extras)) * 2 * math.pi + 0.35
+        for i = 1, count do
+            local base_angle = ((i - 1) / math.max(1, count)) * 2 * math.pi + 0.35
             local ux, uy = nil, nil
 
-            for attempt = 1, 50 do
+            for _ = 1, 50 do
                 local angle = base_angle + (math.random() - 0.5) * 0.9
                 local dist  = math.random(min_r, max_r)
-                local cx    = origin.x + math.cos(angle) * dist
-                local cy    = origin.y + math.sin(angle) * dist
+                local cx    = anchor_pt.x + math.cos(angle) * dist
+                local cy    = anchor_pt.y + math.sin(angle) * dist
                 local cand  = { x = cx, y = cy }
 
                 if zone:isPointInsideZone({ x = cx, y = 0, z = cy })
@@ -326,19 +289,51 @@ do
                 end
             end
 
-            -- Fallback to findClearPoint (guaranteed inside the trigger zone)
             if not ux then
                 local fb = UnitHandler.findClearPoint(zone, 20, 60, 40)
                 ux, uy = fb.x, fb.y
             end
 
-            table.insert(placed, { x = ux, y = uy })
+            local pt = { x = ux, y = uy }
+            table.insert(placed, pt)
+            table.insert(results, pt)
+        end
+
+        return results
+    end
+
+    --- Spawns a ground group of `unit_types` dispersed inside `zone` around `anchor` (optional).
+    --- Returns the spawned group name and anchor point on success, or nil on failure.
+    ---@param zone ZoneHandler
+    ---@param unit_types string[]
+    ---@param tag string|nil group name prefix tag (e.g. "GCI" or "RDR")
+    ---@param anchor vec2|nil optional pre-selected anchor point for Unit 1
+    ---@return string|nil grp_name, vec2|nil origin
+    function UnitHandler.spawnDispersedPackageAtZone(zone, unit_types, tag, anchor)
+        if not zone or zone.side == coalition.side.NEUTRAL then return nil, nil end
+        if not unit_types or #unit_types == 0 then return nil, nil end
+
+        local spawn_country = (zone.side == coalition.side.BLUE) and country.id.CJTF_BLUE or country.id.CJTF_RED
+        local origin = anchor or UnitHandler.findClearPoint(zone)
+        local side_tag = (zone.side == coalition.side.RED) and "RED" or "BLUE"
+        local grp_name = string.format("%s %s %s_%d_%d", side_tag, tag or "PKG", zone.name, math.floor(timer.getTime()), math.random(1000, 9999))
+
+        local enemy_main = (zone.side == coalition.side.RED) and blue_airbase or red_airbase
+        local facing = (enemy_main and enemy_main.zone)
+            and (math.atan2(enemy_main.zone.point.z - origin.y, enemy_main.zone.point.x - origin.x) % (2 * math.pi))
+            or (math.random() * 2 * math.pi)
+
+        -- Unit 1 sits at `origin`; remaining units disperse radially around `origin`
+        local dispersed_pts = UnitHandler.findDispersedPointsInZone(zone, origin, #unit_types - 1)
+        local units = {}
+        for i, u_type in ipairs(unit_types) do
+            local pt = (i == 1) and origin or dispersed_pts[i - 1]
             table.insert(units, {
                 type = u_type,
-                name = grp_name .. "_u" .. (i + 1),
+                name = grp_name .. "_u" .. i,
                 unitId = mist.getNextUnitId(),
-                x = ux,
-                y = uy,
+                x = pt.x,
+                y = pt.y,
                 heading = facing,
                 skill = Config.ground_units_skill or "High",
                 playerCanDrive = true,
@@ -355,33 +350,66 @@ do
 
         local grp = coalition.addGroup(spawn_country, Group.Category.GROUND, gt)
         if grp and grp:getUnit(1) then
-            zone.gci_package_key = package_key or "control_only"
             table.insert(zone.linked_groups, grp_name)
-            zone.linked_gci_group = grp_name
-            zone.gci_channel = ch
-
-            t.alive[ch]      = true
-            t.zone_name[ch]  = zone.name
-            t.group_name[ch] = grp_name
-            t.x[ch]          = origin.x
-            t.y[ch]          = origin.y
-            t.alive_count    = t.alive_count + 1
-
-            timer.scheduleFunction(function()
-                local g = Group.getByName(grp_name)
-                if g and g:isExist() then
-                    g:getController():setCommand({
-                        id = "ActivateGCI",
-                        params = {
-                            radius = Config.gci.radius,
-                            channel = ch,
-                        }
-                    })
-                end
-            end, {}, timer.getTime() + 2)
-            return true
+            return grp_name, origin
         end
-        return false
+        return nil, nil
+    end
+
+    ---@param zone ZoneHandler
+    ---@param extra_unit_types string[]|nil additional escort/radar units to spawn around the KRU
+    ---@param forced_channel number|nil optional channel override for persistence restore
+    ---@param package_key string|nil optional Config.gci.packages key for persistence restore
+    ---@return boolean spawned
+    function UnitHandler.spawnGCIAtZone(zone, extra_unit_types, forced_channel, package_key)
+        if not zone or zone.side == coalition.side.NEUTRAL then return false end
+        if UnitHandler.isZoneGCIAlive(zone) then return false end
+
+        local t = UnitHandler.gci_trackers[zone.side]
+        if not t or t.alive_count >= MAX_GCI_CHANNELS then return false end
+
+        local ch = forced_channel
+        if ch then
+            if t.alive[ch] then ch = UnitHandler.allocateGCIChannel(zone) end
+        else
+            ch = UnitHandler.allocateGCIChannel(zone)
+        end
+        if not ch then return false end
+
+        -- Unit 1 is ALWAYS the KRU control unit so ActivateGCI binds cleanly
+        local all_units = { Config.gci.unit_type }
+        for _, u_type in ipairs(extra_unit_types or {}) do
+            table.insert(all_units, u_type)
+        end
+
+        local grp_name, origin = UnitHandler.spawnDispersedPackageAtZone(zone, all_units, "GCI")
+        if not grp_name or not origin then return false end
+
+        zone.gci_package_key  = package_key or "control_only"
+        zone.linked_gci_group = grp_name
+        zone.gci_channel      = ch
+
+        t.alive[ch]      = true
+        t.zone_name[ch]  = zone.name
+        t.group_name[ch] = grp_name
+        t.x[ch]          = origin.x
+        t.y[ch]          = origin.y
+        t.alive_count    = t.alive_count + 1
+
+        timer.scheduleFunction(function()
+            local g = Group.getByName(grp_name)
+            if g and g:isExist() then
+                g:getController():setCommand({
+                    id = "ActivateGCI",
+                    params = {
+                        radius  = Config.gci.radius,
+                        channel = ch,
+                    }
+                })
+            end
+        end, {}, timer.getTime() + 2)
+
+        return true
     end
 
     ---@param zone ZoneHandler
