@@ -49,12 +49,15 @@ function ev:onEvent(event)
                                 local airbase = wh_name and Airbase.getByName(wh_name)
                                 local warehouse = airbase and airbase:getWarehouse()
                                 if warehouse then
-                                    local acft_count = warehouse:getItemCount(acft_name) or 0
+                                    local inv = warehouse:getInventory()
+                                    local acft_count = (inv and inv.aircraft and inv.aircraft[acft_name])
+                                        or warehouse:getItemCount(acft_name)
+                                        or 0
                                     if acft_count >= 1 then
                                         warehouse:removeItem(acft_name, 1)
                                         can_spawn = true
                                     else
-                                        MissionLogger:info(string.format("Roadbase slot blocked: %s at %s (out of stock)", acft_name, wh_name))
+                                        MissionLogger:info(string.format("Roadbase slot blocked: %s at %s (out of stock: %d)", acft_name, tostring(wh_name), acft_count))
                                     end
                                 end
                             else
