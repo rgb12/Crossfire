@@ -1526,7 +1526,6 @@ Config = {
     gci = {
         step_meters   = 90000, -- 90 km step down the conflict axis between main bases, to facilitate steady progress for the players
         axis_centerline_max_cross_offset = 55000, -- Max distance from the axis of conflict for GCI autospawning on capture zone selection.
-        radius        = 200000, -- 200 km Lazur KRU datalink broadcast range
         package_keys = { "control_only", "backline_mr", "backline_lr", "frontline_buk" },
         packages = {
             control_only = {
@@ -1579,6 +1578,7 @@ Config = {
         },
         min_required_radars = 3, -- Lazur GCI KRU control station requires a minimum of 3 radars within 200 km range.
         max_channels  = 20, -- MiG-29 has 20 channels KRU selector.
+        radius        = 200000, -- 200 km Lazur KRU datalink broadcast range
         unit_type     = "GCI_station_MiG29",
     },
 
