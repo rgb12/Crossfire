@@ -3,6 +3,9 @@ ev = {}
 -- Active player helicopters with a capture in progress by unit name
 ev.heli_captures = {}
 
+-- Player units whose airframe was taken from a roadbase warehouse by unit name
+ev.roadbase_debits = {}
+
 ---@param unit Unit
 ---@return boolean
 function ev.canHelicopterCapture(unit)
@@ -37,6 +40,7 @@ function ev:onEvent(event)
                 -- Checks if the player has the right to spawn in the airbase
                 local can_spawn = false
                 local is_roadbase_ground_spawn = false
+                ev.roadbase_debits[unit:getName()] = nil
 
                 for _,zone in ipairs(zones) do
                     if zone:isPointInsideZone(unit_pos) then
@@ -55,6 +59,7 @@ function ev:onEvent(event)
                                         or 0
                                     if acft_count >= 1 then
                                         warehouse:removeItem(acft_name, 1)
+                                        ev.roadbase_debits[unit:getName()] = true
                                         can_spawn = true
                                     else
                                         MissionLogger:info(string.format("Roadbase slot blocked: %s at %s (out of stock: %d)", acft_name, tostring(wh_name), acft_count))
@@ -228,7 +233,7 @@ function ev:onEvent(event)
             if group then
                 CommandHandler.clearF10(group)
                 -- Refund pre-placed static roadbase client airframe if player leaves while still stationary on the roadbase
-                if not unit:inAir() and unit:getLife() > 0 then
+                if ev.roadbase_debits[unit:getName()] and not unit:inAir() and unit:getLife() > 0 then
                     local vel = unit:getVelocity()
                     local speed_sq = (vel.x * vel.x) + (vel.y * vel.y) + (vel.z * vel.z)
                     if speed_sq < 1.0 then
@@ -241,6 +246,7 @@ function ev:onEvent(event)
                                 local warehouse = airbase and airbase:getWarehouse()
                                 if warehouse and acft_name then
                                     warehouse:addItem(acft_name, 1)
+                                    ev.roadbase_debits[unit:getName()] = nil
                                 end
                                 break
                             end
