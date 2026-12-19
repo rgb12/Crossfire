@@ -6,6 +6,22 @@ ev.heli_captures = {}
 -- Player units whose airframe was taken from a roadbase warehouse by unit name
 ev.roadbase_debits = {}
 
+-- Client slots placed in the mission editor by unit name
+ev.static_slots = {}
+for _, coa in pairs(env.mission.coalition) do
+    for _, cntry in pairs(coa.country or {}) do
+        for _, category in ipairs({"plane", "helicopter"}) do
+            for _, group in pairs(cntry[category] and cntry[category].group or {}) do
+                for _, slot in pairs(group.units) do
+                    if slot.skill == "Client" or slot.skill == "Player" then
+                        ev.static_slots[slot.name] = true
+                    end
+                end
+            end
+        end
+    end
+end
+
 ---@param unit Unit
 ---@return boolean
 function ev.canHelicopterCapture(unit)
@@ -45,7 +61,7 @@ function ev:onEvent(event)
                 for _,zone in ipairs(zones) do
                     if zone:isPointInsideZone(unit_pos) then
                         -- Pre-placed .miz client slots on roadbases are always gated by ownership, era, and warehouse stock
-                        if zone.zone_type == ZoneTypes.ROADBASE and not unit:inAir() then
+                        if zone.zone_type == ZoneTypes.ROADBASE and not unit:inAir() and ev.static_slots[unit:getName()] then
                             is_roadbase_ground_spawn = true
                             local acft_name = unit.getTypeName and unit:getTypeName()
                             if zone.side == unit_coalition and acft_name and EraSystem.isAircraftEnabled(acft_name, unit_coalition) then
@@ -73,12 +89,13 @@ function ev:onEvent(event)
                         end
 
                         -- Only check warehouse if zone belongs to player's coalition and is airbase/FARP
-                        if zone.side == unit_coalition and (zone.zone_type == ZoneTypes.AIRBASE or zone.zone_type == ZoneTypes.FARP) then
+                        if zone.side == unit_coalition and (zone.zone_type == ZoneTypes.AIRBASE or zone.zone_type == ZoneTypes.FARP
+                            or zone.zone_type == ZoneTypes.ROADBASE) then
                             if unit.getTypeName and unit:getTypeName() then
                                 local acft_name = unit:getTypeName()
 
                                 local wh_name = nil
-                                if zone.zone_type == ZoneTypes.FARP and zone.linked_farp then
+                                if (zone.zone_type == ZoneTypes.FARP or zone.zone_type == ZoneTypes.ROADBASE) and zone.linked_farp then
                                     wh_name = zone.linked_farp
                                 elseif zone.zone_type == ZoneTypes.AIRBASE then
                                     wh_name = zone.airbase_name
