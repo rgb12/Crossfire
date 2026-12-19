@@ -661,8 +661,6 @@ do
             return
         end
 
-        -- Look for a neutral zone holding the aircraft, as the helicopter capture does: the first
-        -- zone containing the point may be another, overlapping zone of either side (#283)
         local zone = nil
         local unit_pos = unit:getPoint()
         for _, z in ipairs(zones) do
