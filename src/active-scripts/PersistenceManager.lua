@@ -554,7 +554,12 @@ do
 
                         -- 1. Refund the Airframe
                         local side = enroute.side
-                        local acft_name = WarehouseManager:getAircraftTypeForTask(side, enroute.ai_task_type)
+                        local acft_name
+                        if enroute.from_zone.carrier_source then
+                            acft_name = TaskManager:getCarrierAircraftType(enroute.ai_task_type)
+                        else
+                            acft_name = WarehouseManager:getAircraftTypeForTask(side, enroute.ai_task_type)
+                        end
                         if acft_name then
                             -- Add to "aircraft" category in save data
                             wh_root["aircraft"][acft_name] = (wh_root["aircraft"][acft_name] or 0) + 1
