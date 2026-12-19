@@ -3,6 +3,25 @@ ev = {}
 -- Active player helicopters with a capture in progress by unit name
 ev.heli_captures = {}
 
+-- Player units whose airframe was taken from a roadbase warehouse by unit name
+ev.roadbase_debits = {}
+
+-- Client slots placed in the mission editor by unit name
+ev.static_slots = {}
+for _, coa in pairs(env.mission.coalition) do
+    for _, cntry in pairs(coa.country or {}) do
+        for _, category in ipairs({"plane", "helicopter"}) do
+            for _, group in pairs(cntry[category] and cntry[category].group or {}) do
+                for _, slot in pairs(group.units) do
+                    if slot.skill == "Client" or slot.skill == "Player" then
+                        ev.static_slots[slot.name] = true
+                    end
+                end
+            end
+        end
+    end
+end
+
 ---@param unit Unit
 ---@return boolean
 function ev.canHelicopterCapture(unit)
@@ -36,8 +55,39 @@ function ev:onEvent(event)
                 local unit_coalition = unit:getCoalition()
                 -- Checks if the player has the right to spawn in the airbase
                 local can_spawn = false
+                local is_roadbase_ground_spawn = false
+                ev.roadbase_debits[unit:getName()] = nil
+
                 for _,zone in ipairs(zones) do
                     if zone:isPointInsideZone(unit_pos) then
+                        -- Pre-placed .miz client slots on roadbases are always gated by ownership, era, and warehouse stock
+                        if zone.zone_type == ZoneTypes.ROADBASE and not unit:inAir() and ev.static_slots[unit:getName()] then
+                            is_roadbase_ground_spawn = true
+                            local acft_name = unit.getTypeName and unit:getTypeName()
+                            if zone.side == unit_coalition and acft_name and EraSystem.isAircraftEnabled(acft_name, unit_coalition) then
+                                local wh_name = zone.linked_farp
+                                local airbase = wh_name and Airbase.getByName(wh_name)
+                                local warehouse = airbase and airbase:getWarehouse()
+                                if warehouse then
+                                    local inv = warehouse:getInventory()
+                                    local acft_count = (inv and inv.aircraft and inv.aircraft[acft_name])
+                                        or warehouse:getItemCount(acft_name)
+                                        or 0
+                                    if acft_count >= 1 then
+                                        warehouse:removeItem(acft_name, 1)
+                                        ev.roadbase_debits[unit:getName()] = true
+                                        can_spawn = true
+                                    else
+                                        MissionLogger:info(string.format("Roadbase slot blocked: %s at %s (out of stock: %d)", acft_name, tostring(wh_name), acft_count))
+                                    end
+                                end
+                            else
+                                MissionLogger:info(string.format("Roadbase slot blocked: %s at %s (zone side=%s, player side=%s)",
+                                    tostring(acft_name), zone.name, tostring(zone.side), tostring(unit_coalition)))
+                            end
+                            break
+                        end
+
                         -- Only check warehouse if zone belongs to player's coalition and is airbase/FARP
                         if zone.side == unit_coalition and (zone.zone_type == ZoneTypes.AIRBASE or zone.zone_type == ZoneTypes.FARP
                             or zone.zone_type == ZoneTypes.ROADBASE) then
@@ -83,25 +133,26 @@ function ev:onEvent(event)
                     end
                 end
 
-                if not Config.enable_slot_blocker then
-                    can_spawn = true
-                end
+                if not is_roadbase_ground_spawn then
+                    if not Config.enable_slot_blocker then
+                        can_spawn = true
+                    end
 
-                -- Allows player redfor for dev purposes
-                if unit:getCoalition() == coalition.side.RED then
-                    can_spawn = true
-                end
-                -- Allows carrier spawn
-                local land_type = land.getSurfaceType({x = unit_pos.x, y = unit_pos.z})
-                if land_type == land.SurfaceType.WATER then
-                    can_spawn = true
-                end
+                    -- Allows player redfor for dev purposes
+                    if unit:getCoalition() == coalition.side.RED then
+                        can_spawn = true
+                    end
+                    -- Allows carrier spawn
+                    local land_type = land.getSurfaceType({x = unit_pos.x, y = unit_pos.z})
+                    if land_type == land.SurfaceType.WATER then
+                        can_spawn = true
+                    end
 
-                -- Allows airborne units
-                if unit:inAir() and Config.allow_air_spawn then
-                    can_spawn = true
+                    -- Allows airborne units
+                    if unit:inAir() and Config.allow_air_spawn then
+                        can_spawn = true
+                    end
                 end
-
 
                 if not can_spawn then
 
@@ -198,6 +249,28 @@ function ev:onEvent(event)
             local group = unit:getGroup()
             if group then
                 CommandHandler.clearF10(group)
+                -- Refund pre-placed static roadbase client airframe if player leaves while still stationary on the roadbase
+                if ev.roadbase_debits[unit:getName()] and not unit:inAir() and unit:getLife() > 0 then
+                    local vel = unit:getVelocity()
+                    local speed_sq = (vel.x * vel.x) + (vel.y * vel.y) + (vel.z * vel.z)
+                    if speed_sq < 1.0 then
+                        local pos = unit:getPoint()
+                        local side = unit:getCoalition()
+                        local acft_name = unit:getTypeName()
+                        for _, zone in ipairs(zones or {}) do
+                            if zone.zone_type == ZoneTypes.ROADBASE and zone.side == side and zone:isPointInsideZone(pos) then
+                                local airbase = zone.linked_farp and Airbase.getByName(zone.linked_farp)
+                                local warehouse = airbase and airbase:getWarehouse()
+                                if warehouse and acft_name then
+                                    warehouse:addItem(acft_name, 1)
+                                    ev.roadbase_debits[unit:getName()] = nil
+                                end
+                                break
+                            end
+                        end
+                    end
+                end
+
             end
 
             -- Persist warehouse state 2s after slot release so native DCS dynamic-slot
