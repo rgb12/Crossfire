@@ -1,15 +1,15 @@
 --[[
     Profiler: how the server and the scripts are doing, written to dcs.log.
 
-    * Every Config.profiler.interval seconds one status line: ground units and groups per side,
+    * Every Config.profiler.interval seconds a status report: ground units and groups per side,
       aircraft (and how many are flying), players, statics, script memory, weapons in the air and
       shots fired since the previous line, and the timers and event handlers that took the most time.
     * Every Config.profiler.census_interval seconds (off by default) a census of the biggest tables
       the scripts hold and how much each grew since the previous census, to put a name on a slow
       memory leak.
-    * Jupiter mark commands: "-profile" prints the timing report (calls, total, average and longest
+    * Jupiter mark commands: "-profiler" prints the timing report (calls, total, average and longest
       time per timer and event handler since the last reset) on screen and to dcs.log, and
-      "-profile reset" zeroes it.
+      "-profiler reset" zeroes it.
 
     Timing works by wrapping timer.scheduleFunction and world.addEventHandler, so this file is loaded
     right after config.lua: every module loaded after it has its timers and handlers measured.
@@ -108,9 +108,9 @@ do
             local ok, info = pcall(debug.getinfo, fn, "S")
             if ok and info then
                 local src = info.source or ""
-                -- A file (debug loader) has "@path"; the compiled mission is one string chunk,
-                -- whose source is the script itself, so only the line is kept.
-                local file = src:sub(1, 1) == "@" and src:sub(2):match("([^/\\]+)$") or nil
+                -- A file has its path as source, which DCS gives without the usual "@" in front. A script
+                -- run from a string has the script itself as source, so only the line is kept.
+                local file = not src:find("\n") and src:match("([^/\\@]+%.lua)$") or nil
                 key = kind .. " " .. (file and (file .. ":") or "line ") .. tostring(info.linedefined)
             end
         end
@@ -347,8 +347,9 @@ do
         local top = {}
         for i = 1, math.min(5, setting("top_n"), #rows) do
             local r = rows[i]
-            top[#top + 1] = clock and string.format("%s %.0fms/%d", label(r.key), r.ms, r.n)
-                or string.format("%s x%d", label(r.key), r.n)
+            if clock and r.ms < 1 then break end
+            top[#top + 1] = "        " .. (clock and string.format("%5.0f ms  ", r.ms) or "")
+                .. string.format("%6d %s  %s", r.n, r.n == 1 and "call " or "calls", label(r.key))
         end
 
         local now_sim, now_wall = timer.getTime(), clock and clock() or nil
@@ -362,7 +363,7 @@ do
         elseif clock then
             lua = string.format("%.0f ms", total_ms)
             if wall and wall > 0 then
-                lua = lua .. string.format(" = %.1f%% of %.1f s real time for %.0f s of mission", total_ms / wall / 10, wall, sim or 0)
+                lua = lua .. string.format(" (%.1f%% of %.0f s real time, %.0f s of mission)", total_ms / wall / 10, wall, sim or 0)
             end
         else
             lua = "not timed (no os.clock)"
@@ -370,43 +371,68 @@ do
 
         local ok, c = pcall(countUnits)
         local units = ok and string.format(
-            "ground red %d in %d groups, blue %d in %d; aircraft red %d blue %d (%d flying); players red %d blue %d; statics %d",
+            "    Ground units:  red %d in %d groups, blue %d in %d groups\n    Aircraft:      red %d, blue %d (%d flying)\n    Players:       red %d, blue %d\n    Statics:       %d",
             c.ground[RED], c.groups[RED], c.ground[BLUE], c.groups[BLUE], c.air[RED], c.air[BLUE], c.flying,
-            c.players[RED], c.players[BLUE], c.statics) or ("units not counted: " .. tostring(c))
+            c.players[RED], c.players[BLUE], c.statics) or ("    Units:         not counted, " .. tostring(c))
         local w = weaponsInAir()
         local okm, kb = pcall(collectgarbage, "count")
 
-        local line = string.format("t=%d | Lua %s, memory %.0f MB, %d calls, %d timers set | top: %s | longest call %s | %s | weapons in the air %s, %d shots and %d gun bursts",
-            math.floor(now_sim), lua, okm and kb / 1024 or 0, calls, calls_scheduled,
-            #top > 0 and table.concat(top, ", ") or "-",
-            (clock and longest.ms > 0) and string.format("%.0f ms in %s", longest.ms, label(longest.key)) or "-",
-            units, w and tostring(w) or "not counted", shots, bursts)
+        local lines = {
+            string.format("Status at %d s of mission", math.floor(now_sim)),
+            "    Script time:   " .. lua,
+            string.format("    Script calls:  %d, %d timers set", calls, calls_scheduled),
+            string.format("    Memory:        %.0f MB", okm and kb / 1024 or 0),
+            units,
+            string.format("    Weapons:       %s in the air, %d shots, %d gun bursts", w and tostring(w) or "not counted", shots, bursts),
+        }
+        if clock and longest.ms > 0 then
+            lines[#lines + 1] = string.format("    Longest call:  %.0f ms, %s", longest.ms, label(longest.key))
+        end
+        if #top > 0 then
+            lines[#lines + 1] = clock and "    Slowest:" or "    Most called:"
+            lines[#lines + 1] = table.concat(top, "\n")
+        end
 
         interval_acc, longest, calls_scheduled, shots, bursts = {}, { ms = 0, key = "" }, 0, 0, 0
         interval_top_ms = 0
-        return line
+        return table.concat(lines, "\n")
     end
 
     -- ============================================================================= profile report
     --- Report since the last reset: top entries by total time (by calls without a clock).
-    ---@param top_n integer|nil
+    --- Columns for the log; one sentence per row on screen, where the font would not line them up.
+    ---@param on_screen boolean|nil
     ---@return string
-    function P.report(top_n)
-        top_n = top_n or setting("top_n")
+    function P.report(on_screen)
         local rows = sortedRows(profile_acc)
         local window = timer.getTime() - profile_since
         local lines = {}
         if not P.timing_active then
-            lines[#lines + 1] = "Profiler: timing is off (Config.profiler.enable / timing)."
+            lines[#lines + 1] = "Timing is off (Config.profiler.enable / timing)"
         end
-        lines[#lines + 1] = string.format("=== Profile, last %.0f s of mission, top %d by %s ===",
-            window, top_n, clock and "total time" or "calls (no os.clock, nothing timed)")
-        lines[#lines + 1] = "calls | total ms | avg ms | max ms | ms/min | function (times include timers and handlers run from inside)"
-        for i = 1, math.min(top_n, #rows) do
+        lines[#lines + 1] = string.format("%s in the last %.0f s of mission",
+            clock and "Slowest functions" or "Most called functions (no os.clock, nothing timed)", window)
+        if on_screen then
+            lines[#lines + 1] = ""
+        else
+            lines[#lines + 1] = clock and "       Total     Average     Longest    Calls   Function" or "       Calls   Function"
+        end
+        local shown = 0
+        for i = 1, math.min(setting("top_n"), #rows) do
             local r = rows[i]
-            local per_min = window > 0 and (r.ms / window * 60) or 0
-            lines[#lines + 1] = string.format("%d | %.1f | %.3f | %.3f | %.1f | %s",
-                r.n, r.ms, r.n > 0 and r.ms / r.n or 0, r.max, per_min, label(r.key))
+            if clock and r.ms < 1 then break end
+            shown = i
+            local times = ""
+            if on_screen then
+                if clock then times = string.format("%.0f ms total, %.0f ms longest, ", r.ms, r.max) end
+                lines[#lines + 1] = string.format("%s:  %s%d %s", label(r.key), times, r.n, r.n == 1 and "call" or "calls")
+            else
+                if clock then times = string.format("%9.0f ms %8.2f ms %8.0f ms", r.ms, r.ms / r.n, r.max) end
+                lines[#lines + 1] = string.format(clock and "%s %8d   %s" or "%s%12d   %s", times, r.n, label(r.key))
+            end
+        end
+        if shown < #rows then
+            lines[#lines + 1] = string.format("%s%d more not listed", on_screen and "\n" or "    ", #rows - shown)
         end
         return table.concat(lines, "\n")
     end
@@ -425,9 +451,8 @@ do
             trigger.action.outText("Profiler: profile counters reset.", 10)
             return
         end
-        local text = P.report()
-        log("\n" .. text)
-        trigger.action.outText(text, ON_SCREEN_SECS)
+        log(P.report())
+        trigger.action.outText(P.report(true), ON_SCREEN_SECS)
     end
 
     -- ============================================================================= memory census
