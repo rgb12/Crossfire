@@ -57,7 +57,7 @@ do
     local CENSUS_SLICE = 20000        -- entries looked at per slice, one slice every 0.2 s
     local CENSUS_BUDGET = 5000000     -- entries per census at most
     local CENSUS_MIN_ENTRIES = 2000   -- tables smaller than this are not listed
-    local ON_SCREEN_SECS = 30         -- how long the -profile report stays on screen
+    local ON_SCREEN_SECS = 30         -- how long the -profiler report stays on screen
 
     --- Read a Config.profiler setting. A config.json written before this block existed lacks it.
     ---@param key string
@@ -85,7 +85,7 @@ do
     -- ============================================================================= measuring
     ---@type table<string, ProfilerEntry> since the previous status line
     local interval_acc = {}
-    ---@type table<string, ProfilerEntry> since the last "-profile reset"
+    ---@type table<string, ProfilerEntry> since the last "-profiler reset"
     local profile_acc = {}
     local profile_since = timer.getTime()
     local longest = { ms = 0, key = "" }
@@ -443,7 +443,7 @@ do
         profile_since = timer.getTime()
     end
 
-    --- Jupiter "-profile [reset]".
+    --- Jupiter "-profiler [reset]".
     ---@param arg string|nil
     function P.markCommand(arg)
         if arg and tostring(arg):lower() == "reset" then

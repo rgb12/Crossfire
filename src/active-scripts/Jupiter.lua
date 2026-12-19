@@ -264,7 +264,7 @@ function Jupiter:onEvent(event)
             TheatreCommander:tick_5m()
             TheatreCommander:tick_10m()
             cmd_executed = true
-        elseif command == "-profile" then
+        elseif command == "-profiler" then
             if Profiler and Profiler.markCommand then
                 Profiler.markCommand(param1)
                 cmd_executed = true
