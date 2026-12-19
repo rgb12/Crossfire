@@ -15,7 +15,7 @@ do
     ---@field ucid string|nil
 
     --- UCID in multiplayer, player name in single player
-    ---@type UserData[]
+    ---@type table<string, UserData>
     ExperienceManager.user_data = {}
 
     ExperienceManager.airbone_users = {}
@@ -86,7 +86,14 @@ do
         if not ucid then
             -- single player, or the player is no longer listed (disconnected)
             if cached then return cached.key end
-            return player_name
+            if ExperienceManager.user_data[player_name] then return player_name end
+            local match = nil
+            for key, user in pairs(ExperienceManager.user_data) do
+                if user.name == player_name and (not match or user.xp > ExperienceManager.user_data[match].xp) then
+                    match = key
+                end
+            end
+            return match or player_name
         end
 
         if unit_name then
