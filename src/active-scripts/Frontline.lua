@@ -214,6 +214,22 @@ do
     Frontline.mark_ids = nil
     Frontline.cached_segments = {}
 
+    -- Distance (meters) from point (px, py) to a segment {a, b} of {x, y} points.
+    local function segmentDistance(px, py, segment)
+        local a, b = segment[1], segment[2]
+        local abx, aby = b.x - a.x, b.y - a.y
+        local apx, apy = px - a.x, py - a.y
+        local ab_len_sq = abx * abx + aby * aby
+        local t = 0
+        if ab_len_sq > 0 then
+            t = (apx * abx + apy * aby) / ab_len_sq
+            if t < 0 then t = 0 elseif t > 1 then t = 1 end
+        end
+        local cx, cy = a.x + abx * t, a.y + aby * t
+        local dx, dy = px - cx, py - cy
+        return math.sqrt(dx * dx + dy * dy)
+    end
+
     -- Shortest distance (meters) from a world point to the current frontline.
     ---@param point vec2|vec3
     ---@return number
@@ -229,21 +245,99 @@ do
 
         local best = math.huge
         for _, segment in ipairs(segments) do
-            local a, b = segment[1], segment[2]
-            local abx, aby = b.x - a.x, b.y - a.y
-            local apx, apy = px - a.x, py - a.y
-            local ab_len_sq = abx * abx + aby * aby
-            local t = 0
-            if ab_len_sq > 0 then
-                t = (apx * abx + apy * aby) / ab_len_sq
-                if t < 0 then t = 0 elseif t > 1 then t = 1 end
-            end
-            local cx, cy = a.x + abx * t, a.y + aby * t
-            local dx, dy = px - cx, py - cy
-            local dist = math.sqrt(dx * dx + dy * dy)
+            local dist = segmentDistance(px, py, segment)
             if dist < best then best = dist end
         end
         return best
+    end
+
+    -- Separate fronts: segments whose endpoints lie within the joining distance
+    -- belong to the same front. Recomputed only when cached_segments changes.
+    local fronts_source = nil
+    local segment_front = {}
+    local front_count = 0
+
+    local function groupFronts()
+        local segments = Frontline.cached_segments or {}
+        if fronts_source == segments then return end
+        fronts_source = segments
+        segment_front = {}
+        front_count = 0
+
+        -- 0 or missing: use frontline_contact_range, so a gap left by a skipped
+        -- long cross-side edge does not split one front in two
+        local join = (Config.ai_reinforcement and Config.ai_reinforcement.front_join_distance) or 0
+        if join <= 0 then join = Config.frontline_contact_range or 80000 end
+        local join_sq = join * join
+        local parent = {}
+        local function find(i)
+            while parent[i] ~= i do
+                parent[i] = parent[parent[i]]
+                i = parent[i]
+            end
+            return i
+        end
+        local n = #segments
+        for i = 1, n do parent[i] = i end
+        for i = 1, n do
+            local si = segments[i]
+            for j = i + 1, n do
+                local sj = segments[j]
+                local joined = false
+                for _, p in ipairs(si) do
+                    for _, q in ipairs(sj) do
+                        local dx, dy = p.x - q.x, p.y - q.y
+                        if dx * dx + dy * dy <= join_sq then joined = true break end
+                    end
+                    if joined then break end
+                end
+                if joined then
+                    local ri, rj = find(i), find(j)
+                    if ri ~= rj then parent[ri] = rj end
+                end
+            end
+        end
+
+        local root_to_front = {}
+        for i = 1, n do
+            local r = find(i)
+            if not root_to_front[r] then
+                front_count = front_count + 1
+                root_to_front[r] = front_count
+            end
+            segment_front[i] = root_to_front[r]
+        end
+        MissionLogger:info("Frontline: " .. front_count .. " front(s) from " .. n .. " segment(s), join distance " .. join .. " m")
+    end
+
+    -- Number of separate fronts on the map (0 when there is no frontline).
+    ---@return integer
+    function Frontline.getFrontCount()
+        groupFronts()
+        return front_count
+    end
+
+    -- Index of the front nearest to a world point and the distance to it.
+    -- Returns nil, 0 when there is no frontline.
+    ---@param point vec2|vec3
+    ---@return integer|nil, number
+    function Frontline.getNearestFront(point)
+        groupFronts()
+        local segments = Frontline.cached_segments
+        if not segments or #segments == 0 then
+            return nil, 0
+        end
+        local px = point.x
+        local py = point.z or point.y
+        local best, best_front = math.huge, nil
+        for i, segment in ipairs(segments) do
+            local dist = segmentDistance(px, py, segment)
+            if dist < best then
+                best = dist
+                best_front = segment_front[i]
+            end
+        end
+        return best_front, best
     end
 
     function Frontline.clearFrontline()
