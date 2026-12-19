@@ -61,6 +61,7 @@ do
 
     --- Read a Config.profiler setting. A config.json written before this block existed lacks it.
     ---@param key string
+    ---@return any
     local function setting(key)
         local c = type(Config) == "table" and type(Config.profiler) == "table" and Config.profiler or nil
         local v = c and c[key]
@@ -439,10 +440,10 @@ do
 
     function P.censusBegin()
         run = { seen = {}, queue = {}, head = 1, sizes = {}, visited = 0 }
-        local function push(value, path, depth)
+        local function push(value, path, level)
             if run.seen[value] or CENSUS_SKIP_PATH[path] then return end
             run.seen[value] = true
-            run.queue[#run.queue + 1] = { v = value, p = path, d = depth }
+            run.queue[#run.queue + 1] = { v = value, p = path, d = level }
         end
         run.push = push
         run.seen[P], run.seen[run], run.seen[run.seen], run.seen[run.queue], run.seen[run.sizes] = true, true, true, true, true
@@ -464,14 +465,14 @@ do
             local item = queue[run.head]
             queue[run.head] = false
             run.head = run.head + 1
-            local v, path, depth = item.v, item.p, item.d
+            local v, path, level = item.v, item.p, item.d
             if type(v) == "function" then
                 if has_upvalues then
                     for i = 1, 60 do
                         local name, up = debug.getupvalue(v, i)
                         if not name then break end
                         run.visited = run.visited + 1
-                        if type(up) == "table" and depth < 7 then push(up, path .. "^" .. name, depth + 1) end
+                        if type(up) == "table" and level < 7 then push(up, path .. "^" .. name, level + 1) end
                     end
                 end
             else
@@ -480,8 +481,8 @@ do
                     n = n + 1
                     local tc = type(child)
                     if tc == "string" then bytes = bytes + #child
-                    elseif (tc == "table" or tc == "function") and depth < 7 then
-                        push(child, path .. "." .. tostring(k):sub(1, 40), depth + 1)
+                    elseif (tc == "table" or tc == "function") and level < 7 then
+                        push(child, path .. "." .. tostring(k):sub(1, 40), level + 1)
                     end
                     if type(k) == "string" then bytes = bytes + #k end
                 end
