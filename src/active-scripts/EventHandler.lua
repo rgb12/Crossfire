@@ -435,9 +435,17 @@ function ev:onEvent(event)
                 end
             end
         end
-    elseif event.id == world.event.S_EVENT_DEAD and event.initiator then
+    elseif event.id == world.event.S_EVENT_DEAD or event.id == world.event.S_EVENT_UNIT_LOST and event.initiator then
 
         local unit = event.initiator
+
+        -- GCI KRU Lazur: release the channel if this was a control unit:
+        if unit and unit.getTypeName and unit:getTypeName() == Config.gci.unit_type then
+            local grp = unit.getGroup and unit:getGroup()
+            if grp and grp.getName then
+                UnitHandler.releaseGCIChannelByGroup(grp:getName())
+            end
+        end
 
         -- Check if the dead unit was a radar (ground or air)
         if unit.hasAttribute and (unit:hasAttribute("SAM SR") or unit:hasAttribute("EWR") or unit:hasAttribute("AWACS"))

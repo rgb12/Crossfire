@@ -348,6 +348,11 @@ do
                 end
             end
 
+            if UnitHandler.isZoneGCIAlive(z) and z.gci_channel then
+                zone_data.gci_channel = z.gci_channel
+                zone_data.gci_package_key = z.gci_package_key or "control_only"
+            end
+
             PersistenceManager.data.zones[z.name] = zone_data
         end
 
@@ -789,7 +794,7 @@ do
 
 
                 -- Spawn the units for the zone's side and level
-                UnitHandler.initZoneUnits(zone)
+                UnitHandler.initZoneUnits(zone, true)
                 UnitHandler.initStatics(zone)
                 UnitHandler.initFARP(zone,false)
 
@@ -811,6 +816,13 @@ do
                             end
                         end
                     end
+                end
+
+                -- Restore persisted GCI station on its original channel & package (if it was alive at save time)
+                if saved_zone.gci_channel then
+                    local pkg_key = saved_zone.gci_package_key or "control_only"
+                    local pkg = Config.gci and Config.gci.packages and Config.gci.packages[pkg_key]
+                    UnitHandler.spawnGCIAtZone(zone, pkg and pkg.units or nil, saved_zone.gci_channel, pkg_key)
                 end
 
                 -- Post-spawn check for destroyed statics
