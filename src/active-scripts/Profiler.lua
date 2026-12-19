@@ -1,10 +1,10 @@
 --[[
-    Diagnostics: how the server and the scripts are doing, written to dcs.log.
+    Profiler: how the server and the scripts are doing, written to dcs.log.
 
-    * Every Config.diagnostics.interval seconds one status line: ground units and groups per side,
+    * Every Config.profiler.interval seconds one status line: ground units and groups per side,
       aircraft (and how many are flying), players, statics, script memory, weapons in the air and
       shots fired since the previous line, and the timers and event handlers that took the most time.
-    * Every Config.diagnostics.census_interval seconds (off by default) a census of the biggest tables
+    * Every Config.profiler.census_interval seconds (off by default) a census of the biggest tables
       the scripts hold and how much each grew since the previous census, to put a name on a slow
       memory leak.
     * Jupiter mark commands: "-profile" prints the timing report (calls, total, average and longest
@@ -20,7 +20,7 @@
     total of the status line only adds up the outermost calls, so nothing is counted twice there. The
     wrappers are transparent: same return values (timer ids, re-schedule times), errors propagate to
     DCS exactly as before, and handler fields stay readable through the proxy (mist.removeEventHandler
-    looks for handler.id). With Config.diagnostics.enable or .timing off nothing is patched.
+    looks for handler.id). With Config.profiler.enable or .timing off nothing is patched.
 
     Config.json is applied by TheatreCommander.startMission, after this file has loaded. One second into
     the mission the settings are read again: if they turn timing off the engine functions are put back
@@ -34,17 +34,17 @@
     debug loader, or by line of tools/crossfire_script.lua when running the compiled script.
 ]]
 
----@class DiagnosticsEntry
+---@class ProfilerEntry
 ---@field ms number total milliseconds
 ---@field n integer calls
 ---@field max number longest call in milliseconds
 
-Diagnostics = Diagnostics or {}
+Profiler = Profiler or {}
 do
-    local D = Diagnostics
+    local P = Profiler
 
     -- A second load of this file (debug loader re-run) must not wrap its own wrappers.
-    if D.uninstall then pcall(D.uninstall) end
+    if P.uninstall then pcall(P.uninstall) end
 
     local DEFAULTS = {
         enable = true,
@@ -59,32 +59,32 @@ do
     local CENSUS_MIN_ENTRIES = 2000   -- tables smaller than this are not listed
     local ON_SCREEN_SECS = 30         -- how long the -profile report stays on screen
 
-    --- Read a Config.diagnostics setting. A config.json written before this block existed lacks it.
+    --- Read a Config.profiler setting. A config.json written before this block existed lacks it.
     ---@param key string
     local function setting(key)
-        local c = type(Config) == "table" and type(Config.diagnostics) == "table" and Config.diagnostics or nil
+        local c = type(Config) == "table" and type(Config.profiler) == "table" and Config.profiler or nil
         local v = c and c[key]
         if v == nil then return DEFAULTS[key] end
         if type(DEFAULTS[key]) == "number" then return tonumber(v) or DEFAULTS[key] end
         return v
     end
-    D.setting = setting
+    P.setting = setting
 
     local function log(text)
-        if MissionLogger then MissionLogger:info("[Diagnostics] " .. text)
-        elseif env and env.info then env.info("[Diagnostics] " .. text) end
+        if MissionLogger then MissionLogger:info("[Profiler] " .. text)
+        elseif env and env.info then env.info("[Profiler] " .. text) end
     end
 
     local clock = (type(os) == "table" and type(os.clock) == "function") and os.clock or nil
     local now_clock = clock or function() return 0 end
-    D.has_clock = clock ~= nil
+    P.has_clock = clock ~= nil
 
     local BLUE, RED = coalition.side.BLUE, coalition.side.RED
 
     -- ============================================================================= measuring
-    ---@type table<string, DiagnosticsEntry> since the previous status line
+    ---@type table<string, ProfilerEntry> since the previous status line
     local interval_acc = {}
-    ---@type table<string, DiagnosticsEntry> since the last "-profile reset"
+    ---@type table<string, ProfilerEntry> since the last "-profile reset"
     local profile_acc = {}
     local profile_since = timer.getTime()
     local longest = { ms = 0, key = "" }
@@ -154,18 +154,18 @@ do
         add = world.addEventHandler,
         remove = world.removeEventHandler,
     }
-    D.timing_active = false
+    P.timing_active = false
     local installed = false
     local proxies = {}
 
     local function wrappedSchedule(fn, arg, when)
-        if not D.timing_active or type(fn) ~= "function" or (type(mist) == "table" and fn == mist.main) then
+        if not P.timing_active or type(fn) ~= "function" or (type(mist) == "table" and fn == mist.main) then
             return orig.schedule(fn, arg, when)
         end
         calls_scheduled = calls_scheduled + 1
         local key = keyOf(fn, "timer")
         return orig.schedule(function(a, t)
-            if not D.timing_active then return fn(a, t) end
+            if not P.timing_active then return fn(a, t) end
             local outermost = enter()
             local c0 = now_clock()
             local r = fn(a, t)
@@ -176,7 +176,7 @@ do
     end
 
     local function wrappedAdd(handler)
-        if not D.timing_active or type(handler) ~= "table" then
+        if not P.timing_active or type(handler) ~= "table" then
             return orig.add(handler)
         end
         local proxy = proxies[handler]
@@ -184,7 +184,7 @@ do
             proxy = setmetatable({
                 onEvent = function(_, event)
                     local f = handler.onEvent
-                    if not D.timing_active then return f(handler, event) end
+                    if not P.timing_active then return f(handler, event) end
                     local outermost = enter()
                     local c0 = now_clock()
                     local r = f(handler, event)
@@ -213,13 +213,13 @@ do
         world.addEventHandler = wrappedAdd
         if type(orig.remove) == "function" then world.removeEventHandler = wrappedRemove end
         installed = true
-        D.timing_active = true
+        P.timing_active = true
     end
 
     --- Put the engine functions back. Callbacks wrapped before keep calling straight through.
     --- The remove wrapper stays while handlers registered through a proxy are still in DCS.
-    function D.uninstall()
-        D.timing_active = false
+    function P.uninstall()
+        P.timing_active = false
         if not installed then return end
         -- Only undo what is still ours: a script that wrapped on top of us keeps its wrapper.
         if timer.scheduleFunction == wrappedSchedule then timer.scheduleFunction = orig.schedule end
@@ -247,7 +247,7 @@ do
                 if type(gk) == "string" and not STDLIB[gk] then
                     if type(gv) == "function" then
                         name_index[gv] = name_index[gv] or gk
-                    elseif type(gv) == "table" and gv ~= D then
+                    elseif type(gv) == "table" and gv ~= P then
                         for k, v in pairs(gv) do
                             if type(v) == "function" and type(k) == "string" and not name_index[v] then
                                 name_index[v] = gk .. "." .. k
@@ -313,7 +313,7 @@ do
         end
         return c
     end
-    D.countUnits = countUnits
+    P.countUnits = countUnits
 
     local function weaponsInAir()
         local n = 0
@@ -339,7 +339,7 @@ do
 
     --- The status line of one interval, and a fresh start for the next.
     ---@return string
-    function D.statusLine()
+    function P.statusLine()
         local rows = sortedRows(interval_acc)
         local total_ms, calls = interval_top_ms, 0
         for _, r in ipairs(rows) do calls = calls + r.n end
@@ -356,7 +356,7 @@ do
         last_sim, last_wall = now_sim, now_wall
 
         local lua
-        if not D.timing_active then
+        if not P.timing_active then
             lua = "timing off"
         elseif clock then
             lua = string.format("%.0f ms", total_ms)
@@ -390,13 +390,13 @@ do
     --- Report since the last reset: top entries by total time (by calls without a clock).
     ---@param top_n integer|nil
     ---@return string
-    function D.report(top_n)
+    function P.report(top_n)
         top_n = top_n or setting("top_n")
         local rows = sortedRows(profile_acc)
         local window = timer.getTime() - profile_since
         local lines = {}
-        if not D.timing_active then
-            lines[#lines + 1] = "Diagnostics: timing is off (Config.diagnostics.enable / timing)."
+        if not P.timing_active then
+            lines[#lines + 1] = "Profiler: timing is off (Config.profiler.enable / timing)."
         end
         lines[#lines + 1] = string.format("=== Profile, last %.0f s of mission, top %d by %s ===",
             window, top_n, clock and "total time" or "calls (no os.clock, nothing timed)")
@@ -411,20 +411,20 @@ do
     end
 
     --- Zero the profile counters.
-    function D.reset()
+    function P.reset()
         profile_acc = {}
         profile_since = timer.getTime()
     end
 
     --- Jupiter "-profile [reset]".
     ---@param arg string|nil
-    function D.markCommand(arg)
+    function P.markCommand(arg)
         if arg and tostring(arg):lower() == "reset" then
-            D.reset()
-            trigger.action.outText("Diagnostics: profile counters reset.", 10)
+            P.reset()
+            trigger.action.outText("Profiler: profile counters reset.", 10)
             return
         end
-        local text = D.report()
+        local text = P.report()
         log("\n" .. text)
         trigger.action.outText(text, ON_SCREEN_SECS)
     end
@@ -437,7 +437,7 @@ do
     local census_last = {}
     local run = nil
 
-    function D.censusBegin()
+    function P.censusBegin()
         run = { seen = {}, queue = {}, head = 1, sizes = {}, visited = 0 }
         local function push(value, path, depth)
             if run.seen[value] or CENSUS_SKIP_PATH[path] then return end
@@ -445,7 +445,7 @@ do
             run.queue[#run.queue + 1] = { v = value, p = path, d = depth }
         end
         run.push = push
-        run.seen[D], run.seen[run], run.seen[run.seen], run.seen[run.queue], run.seen[run.sizes] = true, true, true, true, true
+        run.seen[P], run.seen[run], run.seen[run.seen], run.seen[run.queue], run.seen[run.sizes] = true, true, true, true, true
         for k, v in pairs(_G) do
             local tv = type(v)
             if (tv == "table" or tv == "function") and type(k) == "string" and not STDLIB[k] then push(v, k, 1) end
@@ -455,7 +455,7 @@ do
     --- Looks at about `slice` more entries; returns the finished line, or nil while there is more to do.
     ---@param slice integer|nil
     ---@return string|nil
-    function D.censusStep(slice)
+    function P.censusStep(slice)
         if not run then return nil end
         local has_upvalues = type(debug) == "table" and type(debug.getupvalue) == "function"
         local stop_at = run.visited + (slice or CENSUS_SLICE)
@@ -518,18 +518,18 @@ do
     end
 
     --- The whole census in one go (by hand from a console).
-    function D.census()
-        D.censusBegin()
+    function P.census()
+        P.censusBegin()
         local line
-        repeat line = D.censusStep(1000000) until line
+        repeat line = P.censusStep(1000000) until line
         return line
     end
 
     -- ============================================================================= timers
-    -- Diagnostics' own timers go to the engine directly so they do not measure themselves.
+    -- The profiler's own timers go to the engine directly so they do not measure themselves.
     local function statusTick(_, t)
         if setting("enable") ~= true then return nil end
-        local ok, line = pcall(D.statusLine)
+        local ok, line = pcall(P.statusLine)
         log(ok and line or ("status line failed: " .. tostring(line)))
         return t + math.max(10, setting("interval"))
     end
@@ -539,14 +539,14 @@ do
         if setting("enable") ~= true or setting("census") ~= true then return nil end
         if not census_running then
             census_running = true
-            local ok, err = pcall(D.censusBegin)
+            local ok, err = pcall(P.censusBegin)
             if not ok then
                 census_running, run = false, nil
                 log("census failed: " .. tostring(err))
                 return t + math.max(60, setting("census_interval"))
             end
         end
-        local ok, line = pcall(D.censusStep, CENSUS_SLICE)
+        local ok, line = pcall(P.censusStep, CENSUS_SLICE)
         if ok and not line then return t + 0.2 end          -- more to look at: a little every fifth of a second
         census_running, run = false, nil
         log(ok and line or ("census failed: " .. tostring(line)))
@@ -561,7 +561,7 @@ do
             install()
             log("timing turned on by the loaded config: timers started before now are not timed")
         elseif not timing and installed then
-            D.uninstall()
+            P.uninstall()
             log("timing turned off by the loaded config")
         end
         if not enabled then return nil end
@@ -571,7 +571,7 @@ do
             orig.schedule(censusTick, nil, timer.getTime() + 5 * 60)
         end
         log("running: status line every " .. tostring(math.max(10, setting("interval"))) .. " s, timing "
-            .. (D.timing_active and (clock and "on" or "on (counts only, no os.clock)") or "off")
+            .. (P.timing_active and (clock and "on" or "on (counts only, no os.clock)") or "off")
             .. ", census " .. (setting("census") == true and ("every " .. tostring(math.max(60, setting("census_interval"))) .. " s") or "off"))
         return nil
     end

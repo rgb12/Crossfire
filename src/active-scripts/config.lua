@@ -542,10 +542,10 @@ Config = {
     -- command is 12-discover
     jupiter_password = "",
 
-    -- (table) server diagnostics written to dcs.log. Timing needs "os" de-sanitized in
+    -- (table) server status and script timings written to dcs.log. Timing needs "os" de-sanitized in
     -- MissionScripting.lua (for os.clock), without it calls are counted but not timed
-    diagnostics = {
-        -- (bool) enables/disables diagnostics, has authority over everything below in
+    profiler = {
+        -- (bool) enables/disables the profiler, has authority over everything below in
         -- this section. When off, timer.scheduleFunction and world.addEventHandler are not touched
         enable = true,
         -- (int) (seconds) interval between two status lines in dcs.log (units per side,

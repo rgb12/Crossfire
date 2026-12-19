@@ -265,9 +265,9 @@ function Jupiter:onEvent(event)
             TheatreCommander:tick_10m()
             cmd_executed = true
         elseif command == "-profile" then
-            -- Timing report of timers and event handlers (Diagnostics.lua); "-profile reset" zeroes it
-            if Diagnostics and Diagnostics.markCommand then
-                Diagnostics.markCommand(param1)
+            -- Timing report of timers and event handlers (Profiler.lua); "-profile reset" zeroes it
+            if Profiler and Profiler.markCommand then
+                Profiler.markCommand(param1)
                 cmd_executed = true
             end
         elseif command == "-eras" then
