@@ -349,6 +349,18 @@ function ev:onEvent(event)
                     end
                 end, {}, timer.getTime() + 120)
             end
+
+            if unit.getPlayerName and unit:getPlayerName() and Config.airplane_capture
+            and utils.tableContains(Config.airplane_capture.aircraft_types, unit:getTypeName()) then
+                local u_id = unit:getID()
+                for _,zone in ipairs(zones) do
+                    if zone.side == coalition.side.NEUTRAL and zone:isPointInsideZone(unit:getPoint()) then
+                        trigger.action.outTextForUnit(u_id, "Landed at neutral area ".. zone.name ..". To capture it, maintain position and use F10 > Logistics > Capture Area.", 20)
+                        trigger.action.outSoundForUnit(u_id, "radio click.ogg")
+                        break
+                    end
+                end
+            end
         end
     elseif event.id == world.event.S_EVENT_DEAD and event.initiator then
 

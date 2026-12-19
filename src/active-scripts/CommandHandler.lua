@@ -661,8 +661,15 @@ do
             return
         end
 
-        local zone = utils.getZoneOfUnitFromPosition(unit:getPoint())
-        if not zone or zone.side ~= coalition.side.NEUTRAL then
+        local zone = nil
+        local unit_pos = unit:getPoint()
+        for _, z in ipairs(zones) do
+            if z.side == coalition.side.NEUTRAL and z:isPointInsideZone(unit_pos) then
+                zone = z
+                break
+            end
+        end
+        if not zone then
             trigger.action.outTextForUnit(u_id, "Unable, no neutral area to capture here.", 10)
             trigger.action.outSoundForUnit(u_id, "transmission1.ogg")
             return
@@ -696,7 +703,7 @@ do
                 trigger.action.outTextForUnit(u_id, "Captured, +" .. capture_xp .. "XP", 5)
                 user.unclaimed_xp = user.unclaimed_xp + capture_xp
             end
-            if zone.zone_type == ZoneTypes.AIRBASE or zone.zone_type == ZoneTypes.FARP then
+            if zone.zone_type == ZoneTypes.AIRBASE or zone.zone_type == ZoneTypes.FARP or zone.zone_type == ZoneTypes.ROADBASE then
                 ExperienceManager:debrief(unit_check, timer.getTime())
             end
         end, {}, timer.getTime() + hold_time)
