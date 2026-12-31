@@ -157,14 +157,14 @@ do
     end
 
     -- Helper to prevent auto spawning GCI stations closer than Config.gci.step_meters
-    -- Alays returns a valid distance. If no GCI stations alive, returns 999.
+    -- Alays returns a valid distance. If no GCI stations alive, returns math.huge.
     ---@param side coalition.side
     ---@param x number
     ---@param z number
-    ---@return number nearest_dist_meters, 999 if no GCI stations are present
+    ---@return number nearest_dist_meters math.huge if no GCI stations are present
     function UnitHandler.getDistanceToNearestGCI(side, x, z)
         local t = UnitHandler.gci_trackers[side]
-        if not t or t.alive_count == 0 then return 999 end
+        if not t or t.alive_count == 0 then return math.huge end
 
         local min_dist_sq = math.huge
         for ch = 1, Config.gci.max_channels do
@@ -181,7 +181,6 @@ do
             end
         end
 
-        if min_dist_sq == math.huge then return 999 end
         return math.sqrt(min_dist_sq)
     end
 
