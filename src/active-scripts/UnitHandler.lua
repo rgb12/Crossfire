@@ -71,6 +71,8 @@ do
         [coalition.side.RED]  = newGCITracker(),
     }
 
+    UnitHandler.package_groups = {}
+
     ---@param side coalition.side
     ---@return number count of automatic GCI steps along the main axis
     function UnitHandler.getAutoGCIStepCount(side)
@@ -350,6 +352,7 @@ do
         local grp = coalition.addGroup(spawn_country, Group.Category.GROUND, gt)
         if grp and grp:getUnit(1) then
             table.insert(zone.linked_groups, grp_name)
+            UnitHandler.package_groups[grp_name] = zone.side
             return grp_name, origin
         end
         return nil, nil
@@ -562,13 +565,18 @@ do
     ---@param zone ZoneHandler
     function UnitHandler.updateZoneUnits(zone)
         -- first remove all existing units
+        local kept_groups = {}
         for _, group_name in pairs(zone.linked_groups) do
             local group = Group.getByName(group_name)
             if group and group:isExist() then
-                group:destroy()
+                if UnitHandler.package_groups[group_name] == zone.side then
+                    table.insert(kept_groups, group_name)
+                else
+                    group:destroy()
+                end
             end
         end
-        zone.linked_groups = {}
+        zone.linked_groups = kept_groups
 
         -- then respawn new units
         UnitHandler.initZoneUnits(zone)
