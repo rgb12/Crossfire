@@ -35,6 +35,9 @@ end
 ---@field production_ration number|nil
 ---@field production_ration_until number|nil
 ---@field name_suffix string|nil
+---@field gci_package_key string|nil
+---@field linked_gci_group string|nil
+---@field gci_channel number|nil
 ZoneHandler = {}
 do
     function ZoneHandler:new(obj)

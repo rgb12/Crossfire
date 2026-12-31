@@ -190,6 +190,7 @@ do
     ---@param zone ZoneHandler
     ---@return boolean
     function UnitHandler.isDesignatedGCIZone(zone)
+        ---@type coalition.side
         local side = zone.side
         local own_main   = (side == coalition.side.BLUE) and blue_airbase or red_airbase
         local enemy_main = (side == coalition.side.BLUE) and red_airbase or blue_airbase
@@ -321,6 +322,7 @@ do
 
         local enemy_main = (zone.side == coalition.side.RED) and blue_airbase or red_airbase
         local facing = (enemy_main and enemy_main.zone)
+            ---@diagnostic disable-next-line: deprecated
             and (math.atan2(enemy_main.zone.point.z - origin.y, enemy_main.zone.point.x - origin.x) % (2 * math.pi))
             or (math.random() * 2 * math.pi)
 
