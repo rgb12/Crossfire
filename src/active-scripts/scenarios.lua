@@ -493,6 +493,53 @@ available_zones = {
 
 
     ), -- [Theatres.CWGERMANY]
+    [Theatres.PERSIAN_GULF] = passUnknown(
+        ZoneHandler:new({name = "AL DHAFRA", zone_type = ZoneTypes.AIRBASE, airbase_name = Airbases.PersianGulf.Al_Dhafra_AFB}),
+        ZoneHandler:new({name = "AL MINHAD", zone_type = ZoneTypes.AIRBASE, airbase_name = Airbases.PersianGulf.Al_Minhad_AFB}),
+        ZoneHandler:new({name = "FUJAIRAH", zone_type = ZoneTypes.AIRBASE, airbase_name = Airbases.PersianGulf.Fujairah_Intl}),
+        ZoneHandler:new({name = "RAS AL KHAIMAH", zone_type = ZoneTypes.AIRBASE, airbase_name = Airbases.PersianGulf.Ras_Al_Khaimah_Intl}),
+        ZoneHandler:new({name = "SIRRI", zone_type = ZoneTypes.AIRBASE, airbase_name = Airbases.PersianGulf.Sirri_Island}),
+        ZoneHandler:new({name = "ABU MUSA", zone_type = ZoneTypes.AIRBASE, airbase_name = Airbases.PersianGulf.Abu_Musa_Island}),
+        ZoneHandler:new({name = "TUNB ISLAND", zone_type = ZoneTypes.AIRBASE, airbase_name = Airbases.PersianGulf.Tunb_Island_AFB}),
+        ZoneHandler:new({name = "TUNB KOCHAK", zone_type = ZoneTypes.SAMSITE, sam_classification = SAM_TYPES.SHORT_RANGE}),
+        ZoneHandler:new({name = "BANDAR LENGEH", zone_type = ZoneTypes.AIRBASE, airbase_name = Airbases.PersianGulf.Bandar_Lengeh}),
+        ZoneHandler:new({name = "LAR", zone_type = ZoneTypes.AIRBASE, airbase_name = Airbases.PersianGulf.Lar}),
+        ZoneHandler:new({name = "LAVAN", zone_type = ZoneTypes.AIRBASE, airbase_name = Airbases.PersianGulf.Lavan_Island}),
+        ZoneHandler:new({name = "KISH", zone_type = ZoneTypes.AIRBASE, airbase_name = Airbases.PersianGulf.Kish_Intl}),
+        ZoneHandler:new({name = "QESHM", zone_type = ZoneTypes.AIRBASE, airbase_name = Airbases.PersianGulf.Qeshm_Island}),
+        ZoneHandler:new({name = "BANDAR ABBAS", zone_type = ZoneTypes.AIRBASE, airbase_name = Airbases.PersianGulf.Bandar_Abbas_Intl}),
+        ZoneHandler:new({name = "AL AIN", zone_type = ZoneTypes.AIRBASE, airbase_name = Airbases.PersianGulf.Al_Ain_Intl}),
+        ZoneHandler:new({name = "KHASAB", zone_type = ZoneTypes.AIRBASE, airbase_name = Airbases.PersianGulf.Khasab}),
+        ZoneHandler:new({name = "SHIRAZ", zone_type = ZoneTypes.AIRBASE, airbase_name = Airbases.PersianGulf.Shiraz_Intl}),
+        ZoneHandler:new({name = "KERMAN", zone_type = ZoneTypes.AIRBASE, airbase_name = Airbases.PersianGulf.Kerman}),
+        ZoneHandler:new({name = "JIROFT", zone_type = ZoneTypes.AIRBASE, airbase_name = Airbases.PersianGulf.Jiroft}),
+        ZoneHandler:new({name = "BANDAR JASK", zone_type = ZoneTypes.AIRBASE, airbase_name = Airbases.PersianGulf.Bandar_e_Jask}),
+        ZoneHandler:new({name = "AIN SAM", zone_type = ZoneTypes.SAMSITE, sam_classification = SAM_TYPES.MEDIUM_RANGE}),
+        ZoneHandler:new({name = "AIN FARP", zone_type = ZoneTypes.FARP}),
+        ZoneHandler:new({name = "UAE SAM", zone_type = ZoneTypes.SAMSITE, sam_classification = SAM_TYPES.MEDIUM_RANGE}),
+        ZoneHandler:new({name = "UAE FARP", zone_type = ZoneTypes.FARP}),
+        ZoneHandler:new({name = "SOHAR SAM", zone_type = ZoneTypes.SAMSITE, sam_classification = SAM_TYPES.SHORT_RANGE}),
+        ZoneHandler:new({name = "SOHAR FARP", zone_type = ZoneTypes.FARP}),
+        ZoneHandler:new({name = "IRAN SAM A", zone_type = ZoneTypes.SAMSITE, sam_classification = SAM_TYPES.MEDIUM_RANGE}),
+        ZoneHandler:new({name = "IRAN SAM B", zone_type = ZoneTypes.SAMSITE, sam_classification = SAM_TYPES.LONG_RANGE}),
+        ZoneHandler:new({name = "IRAN FARP A", zone_type = ZoneTypes.FARP}),
+        ZoneHandler:new({name = "IRAN FARP B", zone_type = ZoneTypes.FARP}),
+        ZoneHandler:new({name = "MINAB SAM", zone_type = ZoneTypes.SAMSITE, sam_classification = SAM_TYPES.MEDIUM_RANGE}),
+        ZoneHandler:new({name = "JASK FARP", zone_type = ZoneTypes.FARP}),
+        ZoneHandler:new({name = "GULF-01"}),
+        ZoneHandler:new({name = "GULF-02"}),
+        ZoneHandler:new({name = "GULF-03"}),
+        ZoneHandler:new({name = "GULF-04"}),
+        ZoneHandler:new({name = "GULF-05"}),
+        ZoneHandler:new({name = "GULF-06"}),
+        ZoneHandler:new({name = "GULF-07"}),
+        ZoneHandler:new({name = "GULF-08"}),
+        ZoneHandler:new({name = "GULF-09"}),
+        ZoneHandler:new({name = "GULF-10"}),
+        ZoneHandler:new({name = "GULF-11"}),
+        ZoneHandler:new({name = "GULF-12"}),
+        ZoneHandler:new({name = "GULF-13"})
+    ), -- [Theatres.PERSIAN_GULF]
 }
 
 
@@ -740,6 +787,31 @@ scenarios = {
         },
         name        = "PARCHIM - NEUBRANDENBURG",
         description = "Classic conflict.",
+    },
+    {
+        theater      = Theatres.PERSIAN_GULF,
+        blue_airbase = "AL DHAFRA",
+        red_airbase  = "BANDAR ABBAS",
+        assigned_zones = {
+            blue = {
+                "AL MINHAD", "AL AIN", "FUJAIRAH", "RAS AL KHAIMAH", "KHASAB",
+                "GULF-01", "GULF-02", "GULF-03", "GULF-04", "GULF-05", "GULF-06", "GULF-07",
+                "AIN SAM", "AIN FARP", "UAE SAM", "UAE FARP", "SOHAR SAM", "SOHAR FARP",
+            },
+            red = {
+                "QESHM", "BANDAR LENGEH", "LAR", "LAVAN", "KISH",
+                "SHIRAZ", "KERMAN", "JIROFT", "BANDAR JASK",
+                "SIRRI", "ABU MUSA", "TUNB ISLAND", "TUNB KOCHAK",
+                "GULF-08", "GULF-09", "GULF-10", "GULF-11", "GULF-12", "GULF-13",
+                "IRAN SAM A", "IRAN SAM B", "IRAN FARP A", "IRAN FARP B", "MINAB SAM", "JASK FARP",
+            },
+        },
+        resupply = {
+            blue_point = { x = -226000, y = 6096, z = -188000 },
+            red_point  = { x = 120000, y = 6096, z = 25000 },
+        },
+        name        = "Strait of Hormuz",
+        description = "UAE fields against Bandar Abbas across the Strait.",
     },
 }
 

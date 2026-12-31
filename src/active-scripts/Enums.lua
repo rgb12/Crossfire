@@ -335,6 +335,28 @@ Airbases = {
         H_Radar_GDR_08 = "H Radar GDR 08",
         H_FRG_41 = "H FRG 41",
         H_FRG_42 = "H FRG 42"
+    },
+    PersianGulf = {
+        Al_Dhafra_AFB = "Al Dhafra AFB",
+        Al_Minhad_AFB = "Al Minhad AFB",
+        Fujairah_Intl = "Fujairah Intl",
+        Ras_Al_Khaimah_Intl = "Ras Al Khaimah Intl",
+        Sirri_Island = "Sirri Island",
+        Abu_Musa_Island = "Abu Musa Island",
+        Tunb_Island_AFB = "Tunb Island AFB",
+        Tunb_Kochak = "Tunb Kochak",
+        Bandar_Lengeh = "Bandar Lengeh",
+        Lar = "Lar",
+        Lavan_Island = "Lavan Island",
+        Kish_Intl = "Kish Intl",
+        Qeshm_Island = "Qeshm Island",
+        Bandar_Abbas_Intl = "Bandar Abbas Intl",
+        Al_Ain_Intl = "Al Ain Intl",
+        Khasab = "Khasab",
+        Shiraz_Intl = "Shiraz Intl",
+        Kerman = "Kerman",
+        Jiroft = "Jiroft",
+        Bandar_e_Jask = "Bandar-e-Jask",
     }
 }
 
