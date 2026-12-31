@@ -146,7 +146,7 @@ do
     function CommandHandler.showCommsInfo(group_id, side)
         local lines = { "COMMS & FREQUENCIES\n" }
 
-        -- 1. Active AWACS (Dynamic)
+        -- Active AWACS (Dynamic)
         local found_awacs = false
         for group_name, orbit in pairs(TaskManager.AWACSOrbitArea or {}) do
             if orbit and orbit.side == side then
@@ -164,7 +164,7 @@ do
 
         table.insert(lines, "")
 
-        -- 2. Active Tanker Sectors (Dynamic)
+        -- Active Tanker Sectors (Dynamic)
         local found_tanker = false
         for _, sector in pairs(TaskManager.TankerSectors or {}) do
             if sector and sector.active and sector.side == side then
@@ -186,7 +186,7 @@ do
             table.insert(lines, "Tankers: None active")
         end
 
-        -- 3. Friendly Carriers & LHA (ATC, TACAN, ICLS, Link-4, ACLS)
+        -- Friendly Carriers & LHA (ATC, TACAN, ICLS, Link-4, ACLS)
         if side == coalition.side.BLUE then
             local ships = {}
             if Config.carrier_setup and Config.carrier_setup.enabled then
@@ -229,7 +229,7 @@ do
             end
         end
 
-        -- 4. Allied FARPs (Zone FARPs + Player-Constructed CTLD FARPs)
+        -- Allied FARPs (Zone FARPs + Player-Constructed CTLD FARPs)
         local farp_callsigns = {
             "London", "Dallas", "Paris", "Moscow", "Berlin",
             "Rome", "Madrid", "Warsaw", "Dublin", "Perth"
@@ -278,7 +278,7 @@ do
             end
         end
 
-        -- 5. Lazur GCI (KRU) Stations (full-fidelity MiG-29 Fulcrum only)
+        -- Lazur GCI (KRU) Stations (full-fidelity MiG-29 Fulcrum only)
         local player_unit = nil
         for _, u in ipairs(coalition.getPlayers(side) or {}) do
             if u and u:isExist() then
