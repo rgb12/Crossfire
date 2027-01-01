@@ -269,6 +269,11 @@ do
         if self._markIds.neutralText then trigger.action.removeMark(self._markIds.neutralText) end
         if self._markIds.neutralRwy  then trigger.action.removeMark(self._markIds.neutralRwy) end
 
+        for _, mark_id in ipairs(self._storageMarkIds or {}) do
+            trigger.action.removeMark(mark_id)
+        end
+        self._storageMarkIds = {}
+
         -- 4. Draw New Marks
         local function drawRoadbaseOverlay(coal_filter, rwy_key)
             if self.zone_type ~= ZoneTypes.ROADBASE or not self.runway_quad then return end
@@ -277,6 +282,45 @@ do
             trigger.action.quadToAll(coal_filter, rwy_id, q[1], q[2], q[3], q[4],
                 Config.draw_color_palette.roadbase_runway_border, Config.draw_color_palette.roadbase_runway_fill, utils.LineStyle.SOLID, true)
             self._markIds[rwy_key] = rwy_id
+        end
+
+        local function drawSupplyStorage(coal_filter, discovered_zones)
+            if not Config.enable_supply_storage_marks then return end
+            if not self.linked_supply_static_intact or not self.linked_supply_static then return end
+            if not utils.tableContains(discovered_zones, self.zone.name) then return end
+
+            local supply_static = StaticObject.getByName(self.linked_supply_static)
+            if not supply_static or not supply_static:isExist() then return end
+
+            local color = Config.draw_color_palette.supply_storage_color
+            local center = supply_static:getPoint()
+            local half_size = Config.supply_storage_mark_size / 2
+
+            local corner_offset = utils.getStorageConfig(self).ctld_range * math.sqrt(0.5)
+            local bracket_end = corner_offset * 0.6
+
+            local function markPoint(north, east)
+                return { x = center.x + north, y = center.y, z = center.z + east }
+            end
+
+            local function drawBracketLine(from_point, to_point)
+                local line_id = nextMarkId()
+                trigger.action.lineToAll(coal_filter, line_id, from_point, to_point, color, utils.LineStyle.SOLID, true)
+                table.insert(self._storageMarkIds, line_id)
+            end
+
+            for _, north in ipairs({1, -1}) do
+                for _, east in ipairs({1, -1}) do
+                    local corner = markPoint(north * corner_offset, east * corner_offset)
+                    drawBracketLine(corner, markPoint(north * bracket_end, east * corner_offset))
+                    drawBracketLine(corner, markPoint(north * corner_offset, east * bracket_end))
+                end
+            end
+
+            local square_id = nextMarkId()
+            trigger.action.quadToAll(coal_filter, square_id, markPoint(half_size, -half_size), markPoint(half_size, half_size),
+                markPoint(-half_size, half_size), markPoint(-half_size, -half_size), color, color, utils.LineStyle.SOLID, true)
+            table.insert(self._storageMarkIds, square_id)
         end
 
         if self.side == coalition.side.NEUTRAL then
@@ -339,6 +383,9 @@ do
                 self._markIds.red, self._markIds.redText = nil, nil
             end
         end
+
+        drawSupplyStorage(coalition.side.BLUE, stats.blue_discovered_zones)
+        drawSupplyStorage(coalition.side.RED, stats.red_discovered_zones)
     end
 
     function ZoneHandler:isQuad()
@@ -1134,6 +1181,7 @@ do
         if #depots==0 and self.linked_supply_static_intact == true then
             self.linked_supply_static_intact = false
             self.linked_supply_static_last_destroyed = timer.getTime()
+            self:drawF10()
 
             if self.local_supplies > 0 then
 

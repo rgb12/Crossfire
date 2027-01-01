@@ -1702,8 +1702,16 @@ Config = {
         roadbase_runway_border = {1.0, 0.85, 0.2, 0.95},
         -- (table<number>) roadbase runway fill color (RGBA): dark asphalt
         roadbase_runway_fill = {0.12, 0.12, 0.12, 0.65},
+
+        -- (table<number>) supply storage brackets and center square color (RGBA): white
+        supply_storage_color = {1.0, 1.0, 1.0, 0.95},
     },
     enable_frontline = true,
+    -- (bool) shows the supply storages on the F10 map, enemy ones only once their zone is discovered
+    -- the brackets around a storage show its ctld_range
+    enable_supply_storage_marks = true,
+    -- (int) (meters) width of the square drawn on the supply storage
+    supply_storage_mark_size = 40,
 
 }
 
