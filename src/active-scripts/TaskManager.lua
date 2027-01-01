@@ -258,8 +258,13 @@ do
             return static_side ~= coalition.side.NEUTRAL or allow_neutral
         end
 
+        local excluded_statics = nil
+        if utils.getStorageConfig(to_zone) ~= Config.supply_storage[SupplyStorageTypes.AMMO_DEPOT] then
+            excluded_statics = {to_zone.linked_supply_static}
+        end
+
         local targets = {}
-        for _, static_obj in ipairs(utils.getStaticsInZoneObj(to_zone)) do
+        for _, static_obj in ipairs(utils.getStaticsInZoneObj(to_zone, excluded_statics)) do
             if isValidTarget(static_obj) then
                 table.insert(targets, static_obj)
             end

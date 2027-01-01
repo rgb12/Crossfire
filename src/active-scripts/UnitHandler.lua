@@ -271,21 +271,16 @@ do
     ---@param zone ZoneHandler
     ---@return boolean
     function UnitHandler.initStatics(zone)
-        if zone.side == coalition.side.NEUTRAL
-        and not zone.linked_supply_static_intact
-        and not (zone.zone_type == ZoneTypes.COMMS and zone.comms_tower_intact == true) then
-            return false
-        end
+        local is_neutral = zone.side == coalition.side.NEUTRAL
         local country_name = 82 -- UN Peace Keepers
+        local supply_static_spawned = false
 
-        if zone.zone_type == ZoneTypes.LOGISTICS or zone.zone_type == ZoneTypes.AIRBASE
-        or zone.zone_type == ZoneTypes.FARP or zone.zone_type == ZoneTypes.ROADBASE then
-            if zone.linked_supply_static_intact == false then return false end
+        if zone.linked_supply_static_intact or (zone.linked_supply_static_intact == nil and not is_neutral) then
+            supply_static_spawned = UnitHandler.spawnSupplyStatic(zone)
+        end
 
-            return UnitHandler.spawnSupplyStatic(zone)
-
-        elseif zone.zone_type == ZoneTypes.COMMS then
-            if zone.comms_tower_intact == false then return false end
+        if zone.zone_type == ZoneTypes.COMMS
+        and (zone.comms_tower_intact or (zone.comms_tower_intact == nil and not is_neutral)) then
             local point = UnitHandler.findClearPoint(zone, 30, 50)
 
             local comms_tower = mist.dynAddStatic({
@@ -306,7 +301,7 @@ do
                 MissionLogger:error("Could not spawn comms tower for ".. zone.name)
             end
         end
-        return false
+        return supply_static_spawned
     end
 
     ---@return table<string, boolean> set of late-activated group names -> true

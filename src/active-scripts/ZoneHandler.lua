@@ -518,6 +518,14 @@ do
             utils.editCommsAntennasCount(previous_side, -1)
         end
 
+        -- Depot spawns neutral, if it is still intact, keep it
+        -- running for the new owner instead of destroying and rebuilding it
+        if self.side ~= coalition.side.NEUTRAL and not self.linked_supply_static_intact then
+            self.linked_supply_static = nil
+            self.linked_supply_static_intact = false
+            self.linked_supply_static_last_destroyed = timer.getTime()
+        end
+
         if self.zone_type == ZoneTypes.STRONGPOINT and self.side ~= coalition.side.NEUTRAL then
             if previous_side == coalition.side.RED then
                 stats.red_strongpoints = stats.red_strongpoints - 1
@@ -535,14 +543,6 @@ do
             end
             WarehouseManager:handleIncomingSupplies(self.side,{StockTypes.LOGISTICS_CAPTURE})
             self.heli_avail = 0
-            -- Depot spawns neutral, if it is still intact, keep it
-            -- running for the new owner instead of destroying and rebuilding it
-            if not self.linked_supply_static_intact then
-                self.linked_supply_static = nil
-                self.linked_supply_static_intact = false
-                self.linked_supply_static_last_destroyed = timer.getTime()
-                self.linked_statics = {}
-            end
             UnitHandler.updateZoneUnits(self)
         elseif self.zone_type == ZoneTypes.COMMS and self.side ~= coalition.side.NEUTRAL then
             if previous_side == coalition.side.RED then
@@ -558,7 +558,7 @@ do
                 self.linked_comms_tower = nil
                 self.comms_tower_intact = false
                 self.comms_tower_last_destroyed = timer.getTime()
-                self.linked_statics = {}
+                self.linked_statics = {self.linked_supply_static}
             end
             UnitHandler.updateZoneUnits(self)
         elseif self.zone_type == ZoneTypes.EWSITE and self.side ~= coalition.side.NEUTRAL then
@@ -589,11 +589,6 @@ do
                 self.tacan_callsign = nil
             end
 
-            if not self.linked_supply_static_intact then
-                self.linked_supply_static = nil
-                self.linked_supply_static_intact = false
-                self.linked_supply_static_last_destroyed = timer.getTime()
-            end
             self.linked_statics = {self.linked_supply_static}
 
             timer.scheduleFunction(function ()
@@ -678,15 +673,6 @@ do
                         end
                     end
                 end
-            end
-
-            -- Depot spawns neutral, if it is still intact, keep it
-            -- running for the new owner instead of destroying and rebuilding it
-            if not self.linked_supply_static_intact then
-                self.linked_supply_static = nil
-                self.linked_supply_static_intact = false
-                self.linked_supply_static_last_destroyed = timer.getTime()
-                self.linked_statics = {}
             end
 
             if red_airbase and self.airbase_name == red_airbase.airbase_name then
@@ -1120,9 +1106,6 @@ do
     end
 
     function ZoneHandler:checkSUPPLIES()
-        if not (self.zone_type == ZoneTypes.AIRBASE or self.zone_type == ZoneTypes.FARP
-        or self.zone_type == ZoneTypes.ROADBASE or self.zone_type == ZoneTypes.LOGISTICS) then return end
-
         self.local_supplies = self.local_supplies or 0
 
         local depot_cap = utils.getSupplyCapacity(self)
@@ -1178,7 +1161,7 @@ do
 
             -- Display the time remaining for spawn
             local time_remaining = math.ceil((self.linked_supply_static_last_destroyed + depot_respawn_time - timer.getTime())/60)
-            local time_text = "Rebuild in T-"..time_remaining.." min"
+            local time_text = "Rebuild STORAGE T-"..time_remaining.." min"
             self:drawF10(time_text)
             MissionLogger:info(self.name .." Ammunition depot pending respawn")
 
