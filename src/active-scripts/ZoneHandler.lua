@@ -1132,21 +1132,16 @@ do
 
         local supply_static = EraSystem.getSupplyStatic(self)
 
-        for _, static_name in pairs(self.linked_statics) do
+        for i = #self.linked_statics, 1, -1 do
 
-            local static = StaticObject.getByName(static_name)
+            local static = StaticObject.getByName(self.linked_statics[i])
             if static and static:isExist() then
                 if static:getTypeName() == supply_static.type then
                     table.insert(depots, static)
                 end
             else
                 -- Remove from tracking
-                for i = #self.linked_statics, 1, -1 do
-                    if self.linked_statics[i] == static_name then
-                        table.remove(self.linked_statics, i)
-                        break
-                    end
-                end
+                table.remove(self.linked_statics, i)
             end
 
         end
