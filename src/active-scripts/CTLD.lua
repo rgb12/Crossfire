@@ -989,7 +989,7 @@ function ctld.load(part, unit)
     end
 
     if not airlift_operation then
-        if unit_zone.ammo_depot_intact ~= true then
+        if unit_zone.linked_supply_static_intact ~= true then
             trigger.action.outTextForUnit(unit_id, "Cannot load: ammunition depot is required to access supplies in this zone.", 10)
             trigger.action.outSoundForUnit(unit_id, "transmission1.ogg")
             return
@@ -1285,7 +1285,7 @@ function ctld.unpack(unit)
                     if not target_zone then
                         trigger.action.outTextForUnit(unit_id, "Negative, cannot unpack supply crate in this area.", 5)
                         trigger.action.outSoundForUnit(unit_id, "transmission1.ogg")
-                    elseif target_zone.ammo_depot_intact ~= true then
+                    elseif target_zone.linked_supply_static_intact ~= true then
                         trigger.action.outTextForUnit(unit_id, "Negative, cannot unpack supply crate.", 5)
                         trigger.action.outSoundForUnit(unit_id, "transmission1.ogg")
                     else
@@ -1841,7 +1841,7 @@ function ctld.listSupplies(unit)
     for _, zone in ipairs(sorted_zones) do
 
             local zone_level = zone.level or 1
-            local zone_has_depot = zone.linked_statics and #zone.linked_statics > 0 and zone.ammo_depot_intact == true
+            local zone_has_depot = zone.linked_statics and #zone.linked_statics > 0 and zone.linked_supply_static_intact == true
 
             local current_cap = 0
 

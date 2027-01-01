@@ -267,7 +267,7 @@ function utils.findClosestCaptureHeloSource(to_zone, side, max_distance_m)
                         zone = {
                             point = lha_point
                         },
-                        ammo_depot_intact = true,
+                        linked_supply_static_intact = true,
                         heli_avail = 4, -- warehouse limitations will prevent when none are left
                         local_supplies = 0,
                         lha_source = true,

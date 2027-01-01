@@ -17,7 +17,7 @@
 ---@field name string|nil
 ---@field side coalition.side|nil
 ---@field zone_type ZoneTypes|nil
----@field ammo_depot_intact boolean|nil
+---@field linked_supply_static_intact boolean|nil
 ---@field zone { point: vec3 }|nil
 
 ---@class MapSetup

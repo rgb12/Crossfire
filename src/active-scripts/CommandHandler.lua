@@ -752,7 +752,7 @@ do
             -- Helper function to build airbase submenu for a stock type
             local function suppliesZoneHasAmmoDepot(supplies_zone)
                 if not supplies_zone then return false end
-                return supplies_zone.ammo_depot_intact == true
+                return supplies_zone.linked_supply_static_intact == true
             end
 
             local function buildAirbaseSubmenu(stock_types, cost, stock_name)
@@ -1165,7 +1165,7 @@ do
 
         local function suppliesZoneHasAmmoDepot(supplies_zone)
             if not supplies_zone then return false end
-            return supplies_zone.ammo_depot_intact == true
+            return supplies_zone.linked_supply_static_intact == true
         end
 
         ---@param requesting_unit Unit

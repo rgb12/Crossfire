@@ -326,8 +326,8 @@ do
                 attack_convoy = z.attack_convoy or 0,
 
                 -- State tracking
-                ammo_depot_intact = z.ammo_depot_intact,
-                ammo_depot_time_since_destroyed = z.ammo_depot_last_destroyed and (timer.getTime() - z.ammo_depot_last_destroyed) or nil,
+                linked_supply_static_intact = z.linked_supply_static_intact,
+                linked_supply_static_time_since_destroyed = z.linked_supply_static_last_destroyed and (timer.getTime() - z.linked_supply_static_last_destroyed) or nil,
                 local_supplies = z.local_supplies or 0,
 
                 comms_tower_intact = z.comms_tower_intact,
@@ -768,11 +768,15 @@ do
                 zone.attack_convoy = saved_zone.attack_convoy or 0
 
                 -- Restore state tracking
-                zone.ammo_depot_intact = saved_zone.ammo_depot_intact
-                if saved_zone.ammo_depot_time_since_destroyed then
-                    zone.ammo_depot_last_destroyed = timer.getTime() - saved_zone.ammo_depot_time_since_destroyed
+                zone.linked_supply_static_intact = saved_zone.linked_supply_static_intact
+                if zone.linked_supply_static_intact == nil then
+                    zone.linked_supply_static_intact = saved_zone.ammo_depot_intact
+                end
+                local time_since_destroyed = saved_zone.linked_supply_static_time_since_destroyed or saved_zone.ammo_depot_time_since_destroyed
+                if time_since_destroyed then
+                    zone.linked_supply_static_last_destroyed = timer.getTime() - time_since_destroyed
                 else
-                    zone.ammo_depot_last_destroyed = nil
+                    zone.linked_supply_static_last_destroyed = nil
                 end
                 zone.local_supplies = saved_zone.local_supplies or 0
 
@@ -814,8 +818,8 @@ do
                 end
 
                 -- Post-spawn check for destroyed statics
-                if not zone.ammo_depot_intact and zone.linked_ammo_depot then
-                    local depot = StaticObject.getByName(zone.linked_ammo_depot)
+                if not zone.linked_supply_static_intact and zone.linked_supply_static then
+                    local depot = StaticObject.getByName(zone.linked_supply_static)
                     if depot and depot:isExist() then depot:destroy() end
                 end
 

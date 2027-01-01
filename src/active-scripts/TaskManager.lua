@@ -1287,7 +1287,7 @@ do
             if zone.zone_type == ZoneTypes.AIRBASE and zone.side == side and zone.airbase_name then
                 if self:isAirbaseRunwayOperational(zone)
                 and not self:checkIfMaxTasksReached(zone, side, ai_task_type)
-                and zone.ammo_depot_intact == true
+                and zone.linked_supply_static_intact == true
                 and (zone.local_supplies or 0) >= required_supplies then
                     table.insert(candidates,{
                         zone = zone,

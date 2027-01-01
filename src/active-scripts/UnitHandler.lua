@@ -230,7 +230,7 @@ do
 
         if zone.zone_type == ZoneTypes.LOGISTICS or zone.zone_type == ZoneTypes.AIRBASE
         or zone.zone_type == ZoneTypes.FARP or zone.zone_type == ZoneTypes.ROADBASE then
-            if zone.ammo_depot_intact == false then return false end
+            if zone.linked_supply_static_intact == false then return false end
 
             local depot_point = UnitHandler.findClearPoint(zone,30,200,40)
 
@@ -244,9 +244,9 @@ do
                 y = depot_point.y
             })
             if ammo_depot then
-                zone.ammo_depot_intact = true
-                zone.linked_ammo_depot = ammo_depot.name
-                zone.ammo_depot_last_destroyed = nil
+                zone.linked_supply_static_intact = true
+                zone.linked_supply_static = ammo_depot.name
+                zone.linked_supply_static_last_destroyed = nil
                 table.insert(zone.linked_statics, ammo_depot.name)
                 return true
             end

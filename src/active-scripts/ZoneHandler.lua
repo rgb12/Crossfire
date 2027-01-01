@@ -52,7 +52,7 @@ do
         end
 
         if obj.zone_type == ZoneTypes.LOGISTICS then
-            obj.ammo_depot_intact = false
+            obj.linked_supply_static_intact = false
             obj.heli_avail = obj.heli_avail or obj.capture_heli_avail or 0
         end
 
@@ -537,11 +537,11 @@ do
             self.heli_avail = 0
             -- Depot spawns neutral, if it survived a neutral changeover intact, keep it
             -- running for the new owner instead of destroying and rebuilding it
-            local depot_survived_neutral = previous_side == coalition.side.NEUTRAL and self.ammo_depot_intact
+            local depot_survived_neutral = previous_side == coalition.side.NEUTRAL and self.linked_supply_static_intact
             if not depot_survived_neutral then
-                self.linked_ammo_depot = nil
-                self.ammo_depot_intact = false
-                self.ammo_depot_last_destroyed = timer.getTime()
+                self.linked_supply_static = nil
+                self.linked_supply_static_intact = false
+                self.linked_supply_static_last_destroyed = timer.getTime()
                 self.linked_statics = {}
             end
             UnitHandler.updateZoneUnits(self)
@@ -590,11 +590,11 @@ do
                 self.tacan_callsign = nil
             end
 
-            local depot_survived_neutral = previous_side == coalition.side.NEUTRAL and self.ammo_depot_intact
+            local depot_survived_neutral = previous_side == coalition.side.NEUTRAL and self.linked_supply_static_intact
             if not depot_survived_neutral then
-                self.linked_ammo_depot = nil
-                self.ammo_depot_intact = false
-                self.ammo_depot_last_destroyed = timer.getTime()
+                self.linked_supply_static = nil
+                self.linked_supply_static_intact = false
+                self.linked_supply_static_last_destroyed = timer.getTime()
                 self.linked_statics = {}
             end
 
@@ -684,11 +684,11 @@ do
 
             -- Depot spawns neutral, if it survived a neutral changeover intact, keep it
             -- running for the new owner instead of destroying and rebuilding it
-            local depot_survived_neutral = self.ammo_depot_intact and (self.side == coalition.side.NEUTRAL or previous_side == coalition.side.NEUTRAL)
+            local depot_survived_neutral = self.linked_supply_static_intact and (self.side == coalition.side.NEUTRAL or previous_side == coalition.side.NEUTRAL)
             if not depot_survived_neutral then
-                self.linked_ammo_depot = nil
-                self.ammo_depot_intact = false
-                self.ammo_depot_last_destroyed = timer.getTime()
+                self.linked_supply_static = nil
+                self.linked_supply_static_intact = false
+                self.linked_supply_static_last_destroyed = timer.getTime()
                 self.linked_statics = {}
             end
 
@@ -767,7 +767,7 @@ do
         local function addSupplies(supply_side)
             timer.scheduleFunction(function ()
                 local nearest_valid_zone, nearest_distance = self:getClosestZone(supply_side, nil, {ZoneTypes.LOGISTICS, ZoneTypes.AIRBASE, ZoneTypes.FARP, ZoneTypes.ROADBASE}, true)
-                if nearest_valid_zone and nearest_valid_zone.ammo_depot_intact then
+                if nearest_valid_zone and nearest_valid_zone.linked_supply_static_intact then
                     local added_supplies = Config.supplies.supplies_looted_on_destroyed + math.random(-Config.supplies.supplies_looted_on_destroyed_variance,Config.supplies.supplies_looted_on_destroyed_variance)
                     local local_cap = Config.supplies.supplies_cap[nearest_valid_zone.level or 1] or 0
                     nearest_valid_zone.local_supplies = math.min((nearest_valid_zone.local_supplies or 0) + added_supplies, local_cap)
@@ -949,7 +949,7 @@ do
             if static and static.isExist and static:isExist() then
                 -- The ammo depot and comms tower spawn neutral and should not count
                 -- as an occupying presence blocking the zone from turning neutral.
-                if static_name ~= self.linked_ammo_depot and static_name ~= self.linked_comms_tower then
+                if static_name ~= self.linked_supply_static and static_name ~= self.linked_comms_tower then
                     statics_count = statics_count +1
                 end
             else
@@ -970,7 +970,7 @@ do
         local units_in_zone = utils.getUnitsInZoneObj(self)
 
 
-        local static_in_zone = utils.getStaticsInZoneObj(self, {self.linked_ammo_depot,self.linked_comms_tower})
+        local static_in_zone = utils.getStaticsInZoneObj(self, {self.linked_supply_static,self.linked_comms_tower})
 
         MissionLogger:info("Checking if zone "..self.name.." is empty, units found " .. (#units_in_zone or 0)..", statics found "..(#static_in_zone or 0))
 
@@ -1158,9 +1158,9 @@ do
 
         -- Alert players and remove supplies/ cancel production if statics dead
 
-        if #depots==0 and self.ammo_depot_intact == true then
-            self.ammo_depot_intact = false
-            self.ammo_depot_last_destroyed = timer.getTime()
+        if #depots==0 and self.linked_supply_static_intact == true then
+            self.linked_supply_static_intact = false
+            self.linked_supply_static_last_destroyed = timer.getTime()
 
             if self.local_supplies > 0 then
 
@@ -1175,24 +1175,24 @@ do
 
         end
 
-        local max_local_supplies = (#depots > 0 and self.ammo_depot_intact ~= false) and depot_cap or 0
+        local max_local_supplies = (#depots > 0 and self.linked_supply_static_intact ~= false) and depot_cap or 0
         self.local_supplies = math.min(self.local_supplies, max_local_supplies)
 
         local depot_respawn_time = Config.ammo_depot_respawn_time or (65*60)
 
-        if self.ammo_depot_last_destroyed and not self.ammo_depot_intact
-        and self.ammo_depot_last_destroyed + depot_respawn_time > timer.getTime() then
+        if self.linked_supply_static_last_destroyed and not self.linked_supply_static_intact
+        and self.linked_supply_static_last_destroyed + depot_respawn_time > timer.getTime() then
             -- Pending respawn
 
             -- Display the time remaining for spawn
-            local time_remaining = math.ceil((self.ammo_depot_last_destroyed + depot_respawn_time - timer.getTime())/60)
+            local time_remaining = math.ceil((self.linked_supply_static_last_destroyed + depot_respawn_time - timer.getTime())/60)
             local time_text = "Rebuild in T-"..time_remaining.." min"
             self:drawF10(time_text)
             MissionLogger:info(self.name .." Ammunition depot pending respawn")
 
             return false
-        elseif not self.ammo_depot_intact and self.ammo_depot_last_destroyed
-        and self.ammo_depot_last_destroyed + depot_respawn_time <= timer.getTime() then
+        elseif not self.linked_supply_static_intact and self.linked_supply_static_last_destroyed
+        and self.linked_supply_static_last_destroyed + depot_respawn_time <= timer.getTime() then
             -- Ammunition Depot respawn
 
             MissionLogger:info(self.name .." Ammunition depot respawn")
@@ -1210,10 +1210,10 @@ do
                 x = pnt.x,
                 y = pnt.y})
                 if ammo_depot_gr then
-                    self.ammo_depot_intact = true
-                    self.linked_ammo_depot = ammo_depot_gr.name
+                    self.linked_supply_static_intact = true
+                    self.linked_supply_static = ammo_depot_gr.name
                     table.insert(self.linked_statics, ammo_depot_gr.name)
-                    self.ammo_depot_last_destroyed = nil
+                    self.linked_supply_static_last_destroyed = nil
                     utils.editAmmoDepotsCount(self.side, 1)
                     trigger.action.outTextForCoalition(self.side, "SITREP: "..self.name.." supply storage and production depot has been rebuilt.",10)
                     trigger.action.outSoundForCoalition(self.side,"chatter3.ogg")

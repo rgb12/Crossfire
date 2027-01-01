@@ -987,7 +987,7 @@ do
                             table.insert(self.available_operations, runway_op)
                         end
 
-                        if zone.ammo_depot_intact then
+                        if zone.linked_supply_static_intact then
                             local strike_op = self:createStrikeOperation(zone, "LOGISTICS")
                             table.insert(self.available_operations, strike_op)
                         end
@@ -1019,7 +1019,7 @@ do
                     end
 
                     if zone.zone_type == ZoneTypes.LOGISTICS then
-                        if zone.ammo_depot_intact then
+                        if zone.linked_supply_static_intact then
                             local strike_op = self:createStrikeOperation(zone, "LOGISTICS")
                             table.insert(self.available_operations, strike_op)
                         else
@@ -1858,7 +1858,7 @@ do
             check_func = function()
                 local zone = ZoneHandler.getFromName(target_zone.name)
                 if not zone then return false end
-                return not zone.ammo_depot_intact
+                return not zone.linked_supply_static_intact
             end
         elseif strike_type == "FARP" then
             target_desc = "FARP assets"
@@ -3395,7 +3395,7 @@ do
                                     end
                                     bonus = math.max(0, bonus)
 
-                                    if bonus > 0 and target_zone.ammo_depot_intact == true then
+                                    if bonus > 0 and target_zone.linked_supply_static_intact == true then
                                         local local_cap = Config.supplies.supplies_cap[target_zone.level or 1] or 0
                                         target_zone.local_supplies = math.min((target_zone.local_supplies or 0) + bonus, local_cap)
                                         target_zone:drawF10()

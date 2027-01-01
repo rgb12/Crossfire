@@ -1387,7 +1387,7 @@ do
                 carrier_setup.name = carrier_setup.carrier_unit_name
                 carrier_setup.side = coalition.side.BLUE
                 carrier_setup.zone_type = ZoneTypes.LOGISTICS
-                carrier_setup.ammo_depot_intact = true
+                carrier_setup.linked_supply_static_intact = true
                 carrier_setup.heli_avail = carrier_setup.heli_avail or Config.tasking.max_capture_helicopters_per_logistics_zone
                 carrier_setup.local_supplies = carrier_setup.local_supplies or (Config.supplies and Config.supplies.initial_stock or 0)
             end
@@ -1435,7 +1435,7 @@ do
                 lha_setup.name = lha_setup.lha_unit_name
                 lha_setup.side = coalition.side.BLUE
                 lha_setup.zone_type = ZoneTypes.LOGISTICS
-                lha_setup.ammo_depot_intact = true
+                lha_setup.linked_supply_static_intact = true
                 lha_setup.heli_avail = lha_setup.heli_avail or Config.tasking.max_capture_helicopters_per_logistics_zone
                 lha_setup.local_supplies = lha_setup.local_supplies or (Config.supplies and Config.supplies.initial_stock or 0)
             end
