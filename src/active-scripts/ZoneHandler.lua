@@ -535,10 +535,9 @@ do
             end
             WarehouseManager:handleIncomingSupplies(self.side,{StockTypes.LOGISTICS_CAPTURE})
             self.heli_avail = 0
-            -- Depot spawns neutral, if it survived a neutral changeover intact, keep it
+            -- Depot spawns neutral, if it is still intact, keep it
             -- running for the new owner instead of destroying and rebuilding it
-            local depot_survived_neutral = previous_side == coalition.side.NEUTRAL and self.linked_supply_static_intact
-            if not depot_survived_neutral then
+            if not self.linked_supply_static_intact then
                 self.linked_supply_static = nil
                 self.linked_supply_static_intact = false
                 self.linked_supply_static_last_destroyed = timer.getTime()
@@ -590,13 +589,12 @@ do
                 self.tacan_callsign = nil
             end
 
-            local depot_survived_neutral = previous_side == coalition.side.NEUTRAL and self.linked_supply_static_intact
-            if not depot_survived_neutral then
+            if not self.linked_supply_static_intact then
                 self.linked_supply_static = nil
                 self.linked_supply_static_intact = false
                 self.linked_supply_static_last_destroyed = timer.getTime()
-                self.linked_statics = {}
             end
+            self.linked_statics = {self.linked_supply_static}
 
             timer.scheduleFunction(function ()
                 if self.linked_farp then
@@ -682,10 +680,9 @@ do
                 end
             end
 
-            -- Depot spawns neutral, if it survived a neutral changeover intact, keep it
+            -- Depot spawns neutral, if it is still intact, keep it
             -- running for the new owner instead of destroying and rebuilding it
-            local depot_survived_neutral = self.linked_supply_static_intact and (self.side == coalition.side.NEUTRAL or previous_side == coalition.side.NEUTRAL)
-            if not depot_survived_neutral then
+            if not self.linked_supply_static_intact then
                 self.linked_supply_static = nil
                 self.linked_supply_static_intact = false
                 self.linked_supply_static_last_destroyed = timer.getTime()
@@ -1123,7 +1120,6 @@ do
     end
 
     function ZoneHandler:checkSUPPLIES()
-        if self.side == coalition.side.NEUTRAL then return end
         if not (self.zone_type == ZoneTypes.AIRBASE or self.zone_type == ZoneTypes.FARP
         or self.zone_type == ZoneTypes.ROADBASE or self.zone_type == ZoneTypes.LOGISTICS) then return end
 
@@ -1176,6 +1172,8 @@ do
 
         local max_local_supplies = (#depots > 0 and self.linked_supply_static_intact ~= false) and depot_cap or 0
         self.local_supplies = math.min(self.local_supplies, max_local_supplies)
+
+        if self.side == coalition.side.NEUTRAL then return end
 
         local depot_respawn_time = utils.getStorageConfig(self).rebuild_time
 

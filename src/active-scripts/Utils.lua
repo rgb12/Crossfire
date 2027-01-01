@@ -230,7 +230,7 @@ end
 ---@param zone table
 ---@return number
 function utils.getSupplyCapacity(zone)
-    return utils.getStorageConfig(zone).capacity[zone.level or 1] or 0
+    return math.max(utils.getStorageConfig(zone).capacity[zone.level or 1] or 0, zone.local_supplies or 0)
 end
 
 ---@param zone table

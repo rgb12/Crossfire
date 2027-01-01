@@ -272,6 +272,7 @@ do
     ---@return boolean
     function UnitHandler.initStatics(zone)
         if zone.side == coalition.side.NEUTRAL
+        and not zone.linked_supply_static_intact
         and not (zone.zone_type == ZoneTypes.COMMS and zone.comms_tower_intact == true) then
             return false
         end
