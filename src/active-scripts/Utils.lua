@@ -224,7 +224,7 @@ function utils.getStorageConfig(zone)
         or zone.zone_type == ZoneTypes.LOGISTICS then
         return Config.supply_storage[SupplyStorageTypes.AMMO_DEPOT]
     end
-    return Config.supply_storage[SupplyStorageTypes.PORTABLE_STORAGE]
+    return Config.supply_storage[SupplyStorageTypes.MEDIUM_STORAGE]
 end
 
 ---@param zone table

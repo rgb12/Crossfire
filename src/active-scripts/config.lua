@@ -1445,7 +1445,7 @@ Config = {
             },
         },
         -- (table) all other zones
-        [SupplyStorageTypes.PORTABLE_STORAGE] = {
+        [SupplyStorageTypes.MEDIUM_STORAGE] = {
             -- (table<enum,table>) REQUIRES MISSION RESTART. The static spawned, per era
             static = {
                 [Eras.WW2]          = { type = "Sandbag_15", category = "Fortification" },

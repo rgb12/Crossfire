@@ -428,7 +428,7 @@ ZoneTypes = {
 ---@enum SupplyStorageTypes
 SupplyStorageTypes = {
     AMMO_DEPOT = "AMMO_DEPOT",
-    PORTABLE_STORAGE = "PORTABLE_STORAGE",
+    MEDIUM_STORAGE = "MEDIUM_STORAGE",
 }
 
 -- Fill in isDefensiveOperation
