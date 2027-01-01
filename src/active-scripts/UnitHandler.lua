@@ -234,7 +234,7 @@ do
 
             local depot_point = UnitHandler.findClearPoint(zone,30,200,40)
 
-            local supply_static = EraSystem.getSupplyStatic()
+            local supply_static = EraSystem.getSupplyStatic(zone)
 
             local ammo_depot = mist.dynAddStatic({
                 type = supply_static.type,

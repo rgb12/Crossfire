@@ -217,6 +217,30 @@ function utils.fetchLocalSuppliesFromZone(zone)
     return zone.local_supplies or 0
 end
 
+---@param zone table
+---@return table
+function utils.getStorageConfig(zone)
+    if zone.zone_type == ZoneTypes.AIRBASE or zone.zone_type == ZoneTypes.FARP or zone.zone_type == ZoneTypes.ROADBASE
+        or zone.zone_type == ZoneTypes.LOGISTICS then
+        return Config.supply_storage[SupplyStorageTypes.AMMO_DEPOT]
+    end
+    return Config.supply_storage[SupplyStorageTypes.PORTABLE_STORAGE]
+end
+
+---@param zone table
+---@return number
+function utils.getSupplyCapacity(zone)
+    return utils.getStorageConfig(zone).capacity[zone.level or 1] or 0
+end
+
+---@param zone table
+---@return number
+function utils.getSupplyProduction(zone)
+    local production = utils.getStorageConfig(zone).production[zone.level or 1] or 0
+    if zone.zone_type == ZoneTypes.LOGISTICS then production = production * (Config.supplies.logistics_mult or 2) end
+    return production
+end
+
 ---@param to_zone ZoneHandler
 ---@param side coalition.side
 ---@param max_distance_m number|nil

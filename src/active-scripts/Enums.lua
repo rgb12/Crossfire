@@ -425,6 +425,12 @@ ZoneTypes = {
     ROADBASE = "ROADBASE",
 }
 
+---@enum SupplyStorageTypes
+SupplyStorageTypes = {
+    AMMO_DEPOT = "AMMO_DEPOT",
+    PORTABLE_STORAGE = "PORTABLE_STORAGE",
+}
+
 -- Fill in isDefensiveOperation
 ---@enum AITaskTypes
 AITaskTypes = {

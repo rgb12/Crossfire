@@ -275,7 +275,7 @@ do
                     target_point = comms_tower:getPoint()
                 end
             elseif operation.strike_type == "LOGISTICS" then
-                local supply_static = EraSystem.getSupplyStatic()
+                local supply_static = EraSystem.getSupplyStatic(zone_tgt)
                 for _, static_name in pairs(zone_tgt.linked_statics or {}) do
                     local static = StaticObject.getByName(static_name)
                     if static and static:isExist()
@@ -3396,7 +3396,7 @@ do
                                     bonus = math.max(0, bonus)
 
                                     if bonus > 0 and target_zone.linked_supply_static_intact == true then
-                                        local local_cap = Config.supplies.supplies_cap[target_zone.level or 1] or 0
+                                        local local_cap = utils.getSupplyCapacity(target_zone)
                                         target_zone.local_supplies = math.min((target_zone.local_supplies or 0) + bonus, local_cap)
                                         target_zone:drawF10()
 

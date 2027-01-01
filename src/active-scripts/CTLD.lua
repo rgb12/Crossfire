@@ -749,8 +749,7 @@ InfantrySquads = {} do
         local level = 1
         local zone = utils.getZoneOfUnitFromPosition(unit:getPoint())
         if zone and zone.zone_type == ZoneTypes.LOGISTICS then level = zone.level or 1 end
-        local base_rate = (Config.supplies.supplies_production[level] or 0)
-            * (Config.supplies.logistics_mult or 2)
+        local base_rate = utils.getSupplyProduction({zone_type = ZoneTypes.LOGISTICS, level = level})
         local extra = math.floor((ration - 1) * base_rate + 0.5)
 
         return string.format("%s +%d/min for %dmin", base, extra, duration_min)
@@ -1289,8 +1288,7 @@ function ctld.unpack(unit)
                         trigger.action.outTextForUnit(unit_id, "Negative, cannot unpack supply crate.", 5)
                         trigger.action.outSoundForUnit(unit_id, "transmission1.ogg")
                     else
-                        local zone_level = target_zone.level or 1
-                        local zone_cap = Config.supplies.supplies_cap[zone_level] or 0
+                        local zone_cap = utils.getSupplyCapacity(target_zone)
                         local current_supplies = target_zone.local_supplies or 0
                         local amount = part.supply_amount or 0
                         if current_supplies + amount > zone_cap then
@@ -1840,20 +1838,15 @@ function ctld.listSupplies(unit)
 
     for _, zone in ipairs(sorted_zones) do
 
-            local zone_level = zone.level or 1
             local zone_has_depot = zone.linked_statics and #zone.linked_statics > 0 and zone.linked_supply_static_intact == true
 
             local current_cap = 0
 
             local zone_production = 0
             if zone_has_depot then
-                current_cap = Config.supplies.supplies_cap[zone_level] or 0
+                current_cap = utils.getSupplyCapacity(zone)
 
-                zone_production = Config.supplies.supplies_production[zone_level] or 0
-
-                if zone.zone_type == ZoneTypes.LOGISTICS then
-                    zone_production = zone_production * (Config.supplies.logistics_mult or 2)
-                end
+                zone_production = utils.getSupplyProduction(zone)
             end
 
             local zone_supplies = zone.local_supplies or 0

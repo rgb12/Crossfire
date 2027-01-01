@@ -769,7 +769,7 @@ do
                 local nearest_valid_zone, nearest_distance = self:getClosestZone(supply_side, nil, {ZoneTypes.LOGISTICS, ZoneTypes.AIRBASE, ZoneTypes.FARP, ZoneTypes.ROADBASE}, true)
                 if nearest_valid_zone and nearest_valid_zone.linked_supply_static_intact then
                     local added_supplies = Config.supplies.supplies_looted_on_destroyed + math.random(-Config.supplies.supplies_looted_on_destroyed_variance,Config.supplies.supplies_looted_on_destroyed_variance)
-                    local local_cap = Config.supplies.supplies_cap[nearest_valid_zone.level or 1] or 0
+                    local local_cap = utils.getSupplyCapacity(nearest_valid_zone)
                     nearest_valid_zone.local_supplies = math.min((nearest_valid_zone.local_supplies or 0) + added_supplies, local_cap)
                     trigger.action.outTextForCoalition(supply_side,"Frontline forces looted " .. added_supplies .. " supplies from "..self.name, 10)
                     trigger.action.outSoundForCoalition(supply_side, "radio_beep3.ogg")
@@ -1129,13 +1129,12 @@ do
 
         self.local_supplies = self.local_supplies or 0
 
-        local zone_level = self.level or 1
-        local depot_cap = Config.supplies.supplies_cap[zone_level] or 0
+        local depot_cap = utils.getSupplyCapacity(self)
 
         ---@type StaticObject[]
         local depots = {} -- Ammunition depots
 
-        local supply_static = EraSystem.getSupplyStatic()
+        local supply_static = EraSystem.getSupplyStatic(self)
 
         for _, static_name in pairs(self.linked_statics) do
 
@@ -1178,7 +1177,7 @@ do
         local max_local_supplies = (#depots > 0 and self.linked_supply_static_intact ~= false) and depot_cap or 0
         self.local_supplies = math.min(self.local_supplies, max_local_supplies)
 
-        local depot_respawn_time = Config.ammo_depot_respawn_time or (65*60)
+        local depot_respawn_time = utils.getStorageConfig(self).rebuild_time
 
         if self.linked_supply_static_last_destroyed and not self.linked_supply_static_intact
         and self.linked_supply_static_last_destroyed + depot_respawn_time > timer.getTime() then
@@ -1230,9 +1229,7 @@ do
         end
 
         if #depots >0 then
-            local production = Config.supplies.supplies_production[zone_level] or 0
-            local logistics_mult = Config.supplies.logistics_mult or 2
-            if self.zone_type == ZoneTypes.LOGISTICS then production = production * logistics_mult end
+            local production = utils.getSupplyProduction(self)
 
             -- Engineer (+) / sabotage (-) squads scale production while active.
             if self.production_ration then production = math.floor(production * self.production_ration) end

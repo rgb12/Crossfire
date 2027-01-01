@@ -23,7 +23,7 @@ Config = {
     _mission_version = 7,
     -- (bool) development setting, set to false to prevent the mission from loading
     -- this config (will use default values instead)
-    _enable_external_config = true,
+    _enable_external_config = false,
 
     -- (table)
     persistence = {
@@ -730,30 +730,8 @@ Config = {
             -- (int)
             NAVAL_STRIKE = 4500
         },
-        -- (table<int,int>)
-        supplies_production = {
-            -- (int)
-            [1] = 5,
-            -- (int)
-            [2] = 10,
-            -- (int)
-            [3] = 20,
-            -- (int)
-            [4] = 25
-        },
         -- (int) Logistcs zones produce supplies at a faster rate than other zones, this is the multiplier
         logistics_mult = 2,
-        -- (table<int,int>) per zone level
-        supplies_cap = {
-            -- (int)
-            [1] = 1500,
-            -- (int)
-            [2] = 2500,
-            -- (int)
-            [3] = 3500,
-            -- (int)
-            [4] = 5000,
-        },
     },
 
     -- (table)
@@ -1428,16 +1406,80 @@ Config = {
     -- statics
     unit_spawn_inner_radius = 200,
 
-    -- (int) (seconds) time it takes for an ammo depot to respawn after being destroyed
-    ammo_depot_respawn_time = 45*60,
-
-    -- (table<enum,table>) REQUIRES MISSION RESTART. The static spawned as the
-    -- ammunition depot in LOGISTICS / AIRBASE / FARP zones, per era.
-    supply_static = {
-        [Eras.WW2]          = { type = "Building08_PBR", category = "Fortification" },
-        [Eras.EARLYCOLDWAR] = { type = "Building08_PBR", category = "Fortification" },
-        [Eras.LATECOLDWAR]  = { type = "Building08_PBR", category = "Fortification" },
-        [Eras.MODERN]       = { type = ".Ammunition depot", category = "Warehouses" },
+    -- (table<enum,table>) supply storage statics, per storage type
+    supply_storage = {
+        -- (table) LOGISTICS / AIRBASE / FARP / ROADBASE zones
+        [SupplyStorageTypes.AMMO_DEPOT] = {
+            -- (table<enum,table>) REQUIRES MISSION RESTART. The static spawned, per era
+            static = {
+                [Eras.WW2]          = { type = "Building08_PBR", category = "Fortification" },
+                [Eras.EARLYCOLDWAR] = { type = "Building08_PBR", category = "Fortification" },
+                [Eras.LATECOLDWAR]  = { type = "Building08_PBR", category = "Fortification" },
+                [Eras.MODERN]       = { type = ".Ammunition depot", category = "Warehouses" },
+            },
+            -- (int) (seconds) time it takes to be rebuilt after being destroyed
+            rebuild_time = 45*60,
+            -- (int) (meters) CTLD can load and unpack supplies within this distance
+            ctld_range = 5000,
+            -- (table<int,int>) supplies produced per minute, per zone level
+            production = {
+                -- (int)
+                [1] = 5,
+                -- (int)
+                [2] = 10,
+                -- (int)
+                [3] = 20,
+                -- (int)
+                [4] = 25,
+            },
+            -- (table<int,int>) maximum supplies stored, per zone level
+            capacity = {
+                -- (int)
+                [1] = 1500,
+                -- (int)
+                [2] = 2500,
+                -- (int)
+                [3] = 3500,
+                -- (int)
+                [4] = 5000,
+            },
+        },
+        -- (table) all other zones
+        [SupplyStorageTypes.PORTABLE_STORAGE] = {
+            -- (table<enum,table>) REQUIRES MISSION RESTART. The static spawned, per era
+            static = {
+                [Eras.WW2]          = { type = "Sandbag_15", category = "Fortification" },
+                [Eras.EARLYCOLDWAR] = { type = "Sandbag_15", category = "Fortification" },
+                [Eras.LATECOLDWAR]  = { type = "Sandbag_15", category = "Fortification" },
+                [Eras.MODERN]       = { type = "Sandbag_15", category = "Fortification" },
+            },
+            -- (int) (seconds) time it takes to be rebuilt after being destroyed
+            rebuild_time = 20*60,
+            -- (int) (meters) CTLD can load and unpack supplies within this distance
+            ctld_range = 300,
+            -- (table<int,int>) supplies produced per minute, per zone level
+            production = {
+                -- (int)
+                [1] = 2,
+                -- (int)
+                [2] = 2,
+                -- (int)
+                [3] = 2,
+                -- (int)
+                [4] = 2,
+            },
+            -- (table<int,int>) maximum supplies stored, per zone level
+            capacity = {
+                -- (int)
+                [1] = 500,
+                -- (int)
+                [2] = 500,
+                -- (int)
+                [3] = 500,
+                -- (int)
+                [4] = 500,
+            },
+        },
     },
 
     -- (table)

@@ -341,7 +341,7 @@ do
         local airbase = self.to_zone:getClosestZone(self.side, nil, {ZoneTypes.AIRBASE})
         if not airbase or airbase.linked_supply_static_intact ~= true then return 0, nil end
 
-        local cap = (Config.supplies.supplies_cap and Config.supplies.supplies_cap[airbase.level or 1]) or 0
+        local cap = utils.getSupplyCapacity(airbase)
         local before = airbase.local_supplies or 0
         airbase.local_supplies = math.min(before + cost, cap)
 

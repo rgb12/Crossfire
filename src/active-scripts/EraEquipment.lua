@@ -3722,9 +3722,10 @@ EraSystem = {} do
         return selected[#selected] or Eras.MODERN
     end
 
+    ---@param zone table
     ---@return table {type=string, category=string}
-    function EraSystem.getSupplyStatic()
-        local supply_static = (Config.supply_static or {})[EraSystem.getActiveEra()]
+    function EraSystem.getSupplyStatic(zone)
+        local supply_static = utils.getStorageConfig(zone).static[EraSystem.getActiveEra()]
         if supply_static and supply_static.type and supply_static.category then
             return supply_static
         end
