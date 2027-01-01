@@ -470,7 +470,8 @@ OperationTypes = {
     CSAR = "CSAR",
     DEEP_RECON = "Deep Recon",
     DEEP_STRIKE = "Deep strike",
-    ESCORT = "Escort"
+    ESCORT = "Escort",
+    TARCAP = "TARCAP"
 }
 
 ---@enum UserAircraftCategories
