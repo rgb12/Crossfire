@@ -1217,6 +1217,102 @@ do
         end, nil, timer.getTime() + delay)
     end
 
+    -- AI ATTACK HELICOPTERS
+    -- Friendly FARP / roadbase zones holding attack helicopters send them against
+    -- enemy zones close by. Runs on its own loop so fixed-wing tasking is unchanged.
+
+    ---@type table<string, number> FARP zone name -> mission time it may launch again
+    AICommander.helo_farp_ready_at = {}
+
+    ---@param zone ZoneHandler
+    ---@return boolean
+    local function hasLiveGroundGroups(zone)
+        for _, grp_name in ipairs(zone.linked_groups or {}) do
+            local grp = Group.getByName(grp_name)
+            if grp and grp:isExist() and grp:getSize() > 0 then return true end
+        end
+        return false
+    end
+
+    ---Launch one attack helicopter flight from the friendly FARP closest to a valid enemy zone.
+    ---@param side coalition.side
+    ---@return boolean launched
+    function AICommander:evaluateHeloCAS(side)
+        local cfg = Config.ai_attack_helicopters or {}
+        if cfg.enable == false or not Config.tasking.enable then return false end
+        if not EraSystem.isHelicopterEraCapable() or not EraSystem.isTaskTypeAllowed(AITaskTypes.CAS_HELO) then
+            return false
+        end
+
+        local comms = (side == coalition.side.BLUE) and stats.blue_comms_antennas or stats.red_comms_antennas
+        if (comms or 0) < (Config.tasking_requirements.comms_zones_required_for_cas or 0) then return false end
+
+        if #EnrouteManager:findByTaskType(AITaskTypes.CAS_HELO, side) >= (cfg.max_per_side or 2) then
+            return false
+        end
+
+        -- Zones where players run an operation are left to them, as for fixed-wing CAS
+        local player_zones = {}
+        local op_manager = TheatreCommander and ((side == coalition.side.BLUE)
+            and TheatreCommander.blue_op_manager or TheatreCommander.red_op_manager)
+        for _, operation in pairs((op_manager and op_manager.active_operations) or {}) do
+            player_zones[operation.target_zone_name] = true
+        end
+
+        local enemy_side = utils.getEnemyCoalition(side)
+        local discovered = (side == coalition.side.BLUE) and stats.blue_discovered_zones or stats.red_discovered_zones
+        local targets = {}
+        for _, zone in ipairs(zones) do
+            if zone.side == enemy_side and not player_zones[zone.name]
+            and utils.tableContains(discovered, zone.name)
+            and not EnrouteManager:findByToZone(zone, side, {AITaskTypes.CAS_HELO})
+            and hasLiveGroundGroups(zone) then
+                table.insert(targets, zone)
+            end
+        end
+        if #targets == 0 then return false end
+
+        local max_range = cfg.max_range or (40 * 1000)
+        local now = timer.getTime()
+        local best_farp, best_target, best_dist
+        for _, farp_zone in ipairs(zones) do
+            if farp_zone.side == side and farp_zone.linked_farp
+            and (farp_zone.zone_type == ZoneTypes.FARP or farp_zone.zone_type == ZoneTypes.ROADBASE)
+            and (self.helo_farp_ready_at[farp_zone.name] or 0) <= now
+            and not EnrouteManager:findByFromZone(farp_zone, side, {AITaskTypes.CAS_HELO}) then
+                local closest, closest_dist
+                for _, target in ipairs(targets) do
+                    local dist = mist.utils.get2DDist(farp_zone.zone.point, target.zone.point)
+                    if dist <= max_range and (not closest_dist or dist < closest_dist) then
+                        closest, closest_dist = target, dist
+                    end
+                end
+                -- Warehouse lookup only for a FARP that would beat the current pick
+                if closest and (not best_dist or closest_dist < best_dist) then
+                    local farp = Airbase.getByName(farp_zone.linked_farp)
+                    if farp and WarehouseManager:getAttackHeloForFarp(farp, side) then
+                        best_farp, best_target, best_dist = farp_zone, closest, closest_dist
+                    end
+                end
+            end
+        end
+        if not best_farp then return false end
+
+        self.helo_farp_ready_at[best_farp.name] = now + (cfg.farp_cooldown or (20 * 60))
+        return TaskManager:initiateAITask(AITaskTypes.CAS_HELO, side, true, best_target, best_farp, false)
+    end
+
+    ---@param side coalition.side
+    ---@param delay number|nil (seconds) delay before the first run, defaults to the interval
+    function AICommander.dispatchHeloCAS(side, delay)
+        local interval = (Config.ai_attack_helicopters and Config.ai_attack_helicopters.dispatcher_interval) or (6 * 60 + 11)
+        timer.scheduleFunction(function()
+            if MISSION_ENDED == true then return end
+            AICommander:evaluateHeloCAS(side)
+            AICommander.dispatchHeloCAS(side)
+        end, nil, timer.getTime() + (delay or interval))
+    end
+
     ---Start the AICommander loops. Call once at mission init.
     function AICommander.init()
         -- Routine AI dispatcher (always on when tasking is enabled).
@@ -1249,6 +1345,15 @@ do
                 MissionLogger:info("[AICommander] Major offensive enabled for RED.")
                 AICommander.dispatchOffensive(coalition.side.RED)
             end
+        end
+
+        -- AI attack helicopters from FARPs (on unless disabled in config).
+        if not (Config.ai_attack_helicopters and Config.ai_attack_helicopters.enable == false) then
+            local interval = (Config.ai_attack_helicopters and Config.ai_attack_helicopters.dispatcher_interval) or (6 * 60 + 11)
+            MissionLogger:info("[AICommander] AI attack helicopters enabled.")
+            AICommander.dispatchHeloCAS(coalition.side.BLUE, interval)
+            -- Offset from BLUE so both evaluators don't run on the same tick.
+            AICommander.dispatchHeloCAS(coalition.side.RED, interval + 37)
         end
     end
 end

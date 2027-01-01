@@ -315,6 +315,8 @@ do
         [AITaskTypes.STRIKE]    = true,
         [AITaskTypes.AWACS]     = true,
         [AITaskTypes.RECON]     = true,
+        -- Attack helicopters return to a FARP parking like fixed-wing flights do
+        [AITaskTypes.CAS_HELO]  = true,
     }
 
     function EnrouteManager:checkAiFixedWingLandings()
@@ -337,7 +339,8 @@ do
 
                     if unit and unit.isExist and unit:isExist()
                     and not is_player
-                    and unit.getDesc and unit:getDesc().category == Unit.Category.AIRPLANE
+                    and unit.getDesc and (unit:getDesc().category == Unit.Category.AIRPLANE
+                        or enroute.ai_task_type == AITaskTypes.CAS_HELO)
                     then
                         enroute.tracked_since = enroute.tracked_since or now
 
