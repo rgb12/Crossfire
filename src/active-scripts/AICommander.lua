@@ -204,7 +204,7 @@ do
         local target_pos = target_unit:getPoint()
 
         local source_airbase = TaskManager:findClosestAirbaseWithAircraftInStock(
-            nil, side, AITaskTypes.CAP, 2, AITaskTypes.CAP, target_pos)
+            nil, side, AITaskTypes.CAP, 2, AITaskTypes.CAP, target_pos, true)
         if not source_airbase then
             MissionLogger:info("[HUNT] No airbase with CAP aircraft in stock to spawn a hunter.")
             return false
@@ -396,7 +396,7 @@ do
         elseif from_zone and from_zone.zone_type == ZoneTypes.AIRBASE then
             flight.departure_zone = from_zone
         end
-        local template_name = TaskManager.findGroupName(ai_task_type, side)
+        local template_name = TaskManager:findTemplateForSource(ai_task_type, side, flight.departure_zone)
         local template = template_name and mist.getGroupData(template_name)
         if template and template.units and template.units[1] then
             flight.aircraft_type = template.units[1].type
@@ -515,7 +515,11 @@ do
             if flight.pin_departure and TaskManager:checkIfMaxTasksReached(source_zone, side, task) then
                 return false, source_zone.name .. " cannot handle more tasks"
             end
-            if not WarehouseManager:checkAircraftInStock(source_zone.airbase_name, task) then
+            if source_zone.carrier_source then
+                if not TaskManager:getCarrierCandidate(side, task, 2, to_zone and to_zone.zone.point) then
+                    return false, "carrier cannot launch it (limits, range or stock)"
+                end
+            elseif not WarehouseManager:checkAircraftInStock(source_zone.airbase_name, task) then
                 return false, "no aircraft in stock at " .. source_zone.name
             end
         elseif to_zone then
