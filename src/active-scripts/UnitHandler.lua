@@ -1,19 +1,38 @@
 UnitHandler = {}
 do
     ---@param zone ZoneHandler
+    ---@param point vec2
+    ---@param scenery_clear_radius number
+    ---@return vec2|nil
+    local function findSceneryClearPoint(zone, point, scenery_clear_radius)
+        if not Disposition then return nil end
+        local clear_points = Disposition.getSimpleZones(mist.utils.makeVec3GL(point), 200, scenery_clear_radius, 1)
+        local clear_point = clear_points and clear_points[1]
+        if clear_point and zone:isPointInsideZone(clear_point)
+        and mist.utils.get2DDist(clear_point, zone.zone.point) >= Config.unit_spawn_inner_radius then
+            return clear_point
+        end
+        return nil
+    end
+
+    ---@param zone ZoneHandler
     ---@param max_tries number|nil
     ---@param clear_radius number|nil
     ---@param runway_clear_radius number|nil -- for taxiways also
+    ---@param scenery_clear_radius number|nil
     ---@return vec2
-    function UnitHandler.findClearPoint(zone, max_tries, clear_radius, runway_clear_radius)
+    function UnitHandler.findClearPoint(zone, max_tries, clear_radius, runway_clear_radius, scenery_clear_radius)
         max_tries = max_tries or 6
         clear_radius = clear_radius or 50
         local last
         for i = 1, max_tries do
+            ---@type vec2|nil
             local candidate = mist.getRandomPointInZone(zone.name,Config.unit_spawn_inner_radius)
+            if candidate and scenery_clear_radius then
+                candidate = findSceneryClearPoint(zone, candidate, scenery_clear_radius)
+            end
 
             if candidate and mist.isTerrainValid(candidate,{"LAND"}) then
-                last = candidate
                 local is_runway = false
 
                 if runway_clear_radius and runway_clear_radius > 0 then
@@ -49,16 +68,20 @@ do
                 end
 
                 if not is_runway then
+                    last = candidate
                     local found = false
 
                     if clear_radius then
-                        local vol = { id = world.VolumeType.SPHERE, params = { point = candidate, radius = clear_radius } }
+                        local vol = { id = world.VolumeType.SPHERE, params = { point = mist.utils.makeVec3GL(candidate), radius = clear_radius } }
                         world.searchObjects({Object.Category.UNIT,Object.Category.STATIC}, vol, function() found = true return false end)
                     end
 
                     if not found then return candidate end
                 end
             end
+        end
+        if not last and scenery_clear_radius then
+            return UnitHandler.findClearPoint(zone, max_tries, clear_radius, runway_clear_radius)
         end
         if not last then return mist.utils.makeVec2(zone.zone.point) end
         return mist.utils.makeVec2(last)
@@ -221,6 +244,32 @@ do
 
     ---@param zone ZoneHandler
     ---@return boolean
+    function UnitHandler.spawnSupplyStatic(zone)
+        local country_name = 82 -- UN Peace Keepers
+
+        local depot_point = UnitHandler.findClearPoint(zone,30,200,40,40)
+
+        local supply_static = EraSystem.getSupplyStatic(zone)
+
+        local ammo_depot = mist.dynAddStatic({
+            type = supply_static.type,
+            country = country_name,
+            category = supply_static.category,
+            x = depot_point.x,
+            y = depot_point.y
+        })
+        if ammo_depot then
+            zone.linked_supply_static_intact = true
+            zone.linked_supply_static = ammo_depot.name
+            zone.linked_supply_static_last_destroyed = nil
+            table.insert(zone.linked_statics, ammo_depot.name)
+            return true
+        end
+        return false
+    end
+
+    ---@param zone ZoneHandler
+    ---@return boolean
     function UnitHandler.initStatics(zone)
         if zone.side == coalition.side.NEUTRAL
         and not (zone.zone_type == ZoneTypes.COMMS and zone.comms_tower_intact == true) then
@@ -232,24 +281,7 @@ do
         or zone.zone_type == ZoneTypes.FARP or zone.zone_type == ZoneTypes.ROADBASE then
             if zone.linked_supply_static_intact == false then return false end
 
-            local depot_point = UnitHandler.findClearPoint(zone,30,200,40)
-
-            local supply_static = EraSystem.getSupplyStatic(zone)
-
-            local ammo_depot = mist.dynAddStatic({
-                type = supply_static.type,
-                country = country_name,
-                category = supply_static.category,
-                x = depot_point.x,
-                y = depot_point.y
-            })
-            if ammo_depot then
-                zone.linked_supply_static_intact = true
-                zone.linked_supply_static = ammo_depot.name
-                zone.linked_supply_static_last_destroyed = nil
-                table.insert(zone.linked_statics, ammo_depot.name)
-                return true
-            end
+            return UnitHandler.spawnSupplyStatic(zone)
 
         elseif zone.zone_type == ZoneTypes.COMMS then
             if zone.comms_tower_intact == false then return false end

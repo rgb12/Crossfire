@@ -1198,25 +1198,11 @@ do
 
 
             -- respawn the ammo depot
-            local country_name = 82 -- UN Peace Keepers
-
-            local pnt = mist.getRandomPointInZone(self.zone.name,40) or {x=self.zone.point.x-67, y=self.zone.point.z+42}
-
-            local ammo_depot_gr = mist.dynAddStatic({
-                type = supply_static.type,
-                country = country_name,
-                category = supply_static.category,
-                x = pnt.x,
-                y = pnt.y})
-                if ammo_depot_gr then
-                    self.linked_supply_static_intact = true
-                    self.linked_supply_static = ammo_depot_gr.name
-                    table.insert(self.linked_statics, ammo_depot_gr.name)
-                    self.linked_supply_static_last_destroyed = nil
-                    utils.editAmmoDepotsCount(self.side, 1)
-                    trigger.action.outTextForCoalition(self.side, "SITREP: "..self.name.." supply storage and production depot has been rebuilt.",10)
-                    trigger.action.outSoundForCoalition(self.side,"chatter3.ogg")
-            self:drawF10()
+            if UnitHandler.spawnSupplyStatic(self) then
+                utils.editAmmoDepotsCount(self.side, 1)
+                trigger.action.outTextForCoalition(self.side, "SITREP: "..self.name.." supply storage and production depot has been rebuilt.",10)
+                trigger.action.outSoundForCoalition(self.side,"chatter3.ogg")
+                self:drawF10()
             end
         end
 
