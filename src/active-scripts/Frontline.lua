@@ -251,8 +251,6 @@ do
         return best
     end
 
-    -- Separate fronts: segments whose endpoints lie within the joining distance
-    -- belong to the same front. Recomputed only when cached_segments changes.
     local fronts_source = nil
     local segment_front = {}
     local front_count = 0
@@ -264,8 +262,6 @@ do
         segment_front = {}
         front_count = 0
 
-        -- 0 or missing: use frontline_contact_range, so a gap left by a skipped
-        -- long cross-side edge does not split one front in two
         local join = (Config.ai_reinforcement and Config.ai_reinforcement.front_join_distance) or 0
         if join <= 0 then join = Config.frontline_contact_range or 80000 end
         local join_sq = join * join
@@ -310,15 +306,12 @@ do
         MissionLogger:info("Frontline: " .. front_count .. " front(s) from " .. n .. " segment(s), join distance " .. join .. " m")
     end
 
-    -- Number of separate fronts on the map (0 when there is no frontline).
     ---@return integer
     function Frontline.getFrontCount()
         groupFronts()
         return front_count
     end
 
-    -- Index of the front nearest to a world point and the distance to it.
-    -- Returns nil, 0 when there is no frontline.
     ---@param point vec2|vec3
     ---@return integer|nil, number
     function Frontline.getNearestFront(point)

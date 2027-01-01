@@ -121,8 +121,6 @@ do
     local REINFORCEMENT_TASKS = {AITaskTypes.REINFORCEMENT_HELO, AITaskTypes.REINFORCEMENT_CONVOY}
     local REINFORCEMENT_BUSY_TASKS = {AITaskTypes.REINFORCEMENT_HELO, AITaskTypes.REINFORCEMENT_CONVOY, AITaskTypes.CAPTURE_HELO}
 
-    -- A logistics zone can send an AI reinforcement if it has a helicopter left
-    -- and is neither sending nor receiving a reinforcement/capture helicopter.
     ---@param zone ZoneHandler
     ---@return boolean
     function TheatreCommander.canSendAIReinforcement(zone)
@@ -132,8 +130,6 @@ do
             and not EnrouteManager:findByToZone(zone, zone.side, REINFORCEMENT_BUSY_TASKS)
     end
 
-    -- Max active AI reinforcements per side: max_active, raised to one per front,
-    -- never above max_active_upper_bound.
     ---@return integer
     function TheatreCommander.getAIReinforcementLimit()
         local cfg = Config.ai_reinforcement or {}
@@ -141,10 +137,6 @@ do
         return math.min(limit, cfg.max_active_upper_bound or 4)
     end
 
-    -- Picks the next AI reinforcement for a side. Targets on a front with no
-    -- reinforcement inbound come first, then lower level, then closer to the
-    -- front. The source is the nearest available logistics zone within range
-    -- that is not in excluded_sources.
     ---@param side coalition.side
     ---@param excluded_sources table|nil -- set of source zones to skip
     ---@return ZoneHandler|nil, ZoneHandler|nil -- target zone, source zone
@@ -197,7 +189,7 @@ do
         end)
 
         -- 0 or missing means no limit, like the original per-zone dispatch
-        local max_range = (Config.ai_reinforcement and Config.ai_reinforcement.max_source_distance) or 0
+        local max_range = (Config.ai_reinforcement and Config.ai_reinforcement.max_travel_distance) or 0
         if max_range <= 0 then max_range = math.huge end
         if not EraSystem.isHelicopterEraCapable() then
             max_range = math.min(max_range, Config.capture_convoy_range or 100000)
@@ -219,9 +211,6 @@ do
         return nil, nil
     end
 
-    -- Sends the best AI reinforcement for a side. A source that initiateAITask
-    -- refuses (e.g. a helicopter still near it) is added to excluded_sources and
-    -- the next pair is tried, so one busy zone does not block the whole side.
     ---@param side coalition.side
     ---@param excluded_sources table|nil -- set of refused source zones, updated in place
     ---@return boolean -- true if a reinforcement was sent
@@ -280,9 +269,6 @@ do
                 end
             end
 
-            -- each available logistics zone rolls for an AI reinforcement; the
-            -- target and source are picked per side after the loop so every front
-            -- gets served
             if (zone.side == coalition.side.RED or zone.side == coalition.side.BLUE)
             and math.random(1,100) <= Config.reinforcement_chance
             and TheatreCommander.canSendAIReinforcement(zone) then
