@@ -898,25 +898,20 @@ function ctld.load(part, unit)
     end
 
     local unit_pos = unit:getPoint()
-    local unit_zone = nil
-    for _,zone in ipairs(zones) do
-        if zone:isPointInsideZone(unit_pos) then
-            unit_zone = zone
-            break
-        end
-    end
-    if not unit_zone then
-        trigger.action.outTextForUnit(unit_id,"Cannot load: Not in a valid load zone.", 5)
-        trigger.action.outSoundForUnit(unit_id, "transmission1.ogg")
-        return
+    local load_zone = nil
+    local no_load_zone_text = ""
+    if airlift_operation then
+        load_zone = utils.getZoneOfUnitFromPosition(unit_pos)
+        no_load_zone_text = "Cannot load: Not in a valid load zone."
+    else
+        load_zone = utils.fetchClosestStorageZone(unit_pos, unit:getCoalition())
+        no_load_zone_text = "Cannot load: No operational supply storage in range."
     end
 
-    if not airlift_operation and not Config.ctld.allow_load_anywhere then
-        if not utils.tableContains(Config.ctld.allowed_load_zones, unit_zone.zone_type) then
-            trigger.action.outTextForUnit(unit_id,"Cannot load: Not in a valid load zone.", 5)
-            trigger.action.outSoundForUnit(unit_id, "transmission1.ogg")
-            return
-        end
+    if not load_zone then
+        trigger.action.outTextForUnit(unit_id, no_load_zone_text, 5)
+        trigger.action.outSoundForUnit(unit_id, "transmission1.ogg")
+        return
     end
 
     if ctld.player_cooldowns[unit_id] == nil then
@@ -951,7 +946,7 @@ function ctld.load(part, unit)
     end
 
     if airlift_operation then
-        if airlift_operation.load_zone_name and unit_zone and unit_zone.name ~= airlift_operation.load_zone_name then
+        if airlift_operation.load_zone_name and load_zone.name ~= airlift_operation.load_zone_name then
             trigger.action.outTextForUnit(unit_id, "Airlift load must be performed at " .. airlift_operation.load_zone_name, 8)
             trigger.action.outSoundForUnit(unit_id, "transmission1.ogg")
             return
@@ -988,17 +983,11 @@ function ctld.load(part, unit)
     end
 
     if not airlift_operation then
-        if unit_zone.linked_supply_static_intact ~= true then
-            trigger.action.outTextForUnit(unit_id, "Cannot load: ammunition depot is required to access supplies in this zone.", 10)
-            trigger.action.outSoundForUnit(unit_id, "transmission1.ogg")
-            return
-        end
-
         -- check local supplies
-        local supply_count = unit_zone.local_supplies or 0
+        local supply_count = load_zone.local_supplies or 0
         if part.req_supplies then
             if supply_count < part.req_supplies then
-                trigger.action.outTextForUnit(unit_id, "Cannot load: Not enough supplies for "..part.desc..". Requires "..part.req_supplies.." supplies.", 10)
+                trigger.action.outTextForUnit(unit_id, "Cannot load: Not enough supplies at "..load_zone.name.." for "..part.desc..". Requires "..part.req_supplies.." supplies.", 10)
                 trigger.action.outSoundForUnit(unit_id, "transmission1.ogg")
                 return
             end
@@ -1073,7 +1062,7 @@ function ctld.load(part, unit)
 
     -- Add part to user's cargo
     if not airlift_operation then
-        unit_zone.local_supplies = math.max((unit_zone.local_supplies or 0) - (part.req_supplies or 0),0)
+        load_zone.local_supplies = math.max((load_zone.local_supplies or 0) - (part.req_supplies or 0),0)
     end
 
     table.insert(user.parts, part)
@@ -1280,12 +1269,9 @@ function ctld.unpack(unit)
             for _, crate_obj in ipairs(crate_data.objs) do
                 if crate_obj and crate_obj:isExist() then
                     local crate_point = crate_obj:getPoint()
-                    local target_zone = utils.fetchSuppliesZoneFromPoint(crate_point, unit:getCoalition())
+                    local target_zone = utils.fetchClosestStorageZone(crate_point, unit:getCoalition())
                     if not target_zone then
-                        trigger.action.outTextForUnit(unit_id, "Negative, cannot unpack supply crate in this area.", 5)
-                        trigger.action.outSoundForUnit(unit_id, "transmission1.ogg")
-                    elseif target_zone.linked_supply_static_intact ~= true then
-                        trigger.action.outTextForUnit(unit_id, "Negative, cannot unpack supply crate.", 5)
+                        trigger.action.outTextForUnit(unit_id, "Negative, cannot unpack supply crate: no operational supply storage in range.", 5)
                         trigger.action.outSoundForUnit(unit_id, "transmission1.ogg")
                     else
                         local zone_cap = utils.getSupplyCapacity(target_zone)
@@ -1816,13 +1802,13 @@ function ctld.listSupplies(unit)
     local txt_body = "\n"
     local coalition_supplies = 0
     local relevant_zones = 0
+    local closest_storage_zone = utils.fetchClosestStorageZone(unit_point, unit_coalition)
 
     -- Detail the production rates
     ---@type ZoneHandler[]
     local sorted_zones = {}
     for _, zone in ipairs(zones) do
-        if zone.side == unit_coalition and (zone.zone_type == ZoneTypes.AIRBASE or zone.zone_type == ZoneTypes.LOGISTICS
-        or zone.zone_type == ZoneTypes.FARP or zone.zone_type == ZoneTypes.ROADBASE) then
+        if zone.side == unit_coalition then
             table.insert(sorted_zones, zone)
         end
     end
@@ -1855,8 +1841,8 @@ function ctld.listSupplies(unit)
                 relevant_zones = relevant_zones + 1
                 coalition_supplies = coalition_supplies + zone_supplies
 
-                if zone:isPointInsideZone(unit_point) then
-                    txt_heading = "Logistics SITREP\n\n".. zone_supplies .. " / " .. current_cap .. " local available supplies.\n"
+                if zone == closest_storage_zone then
+                    txt_heading = "Logistics SITREP\n\n".. zone_supplies .. " / " .. current_cap .. " supplies available at " .. zone.name .. ".\n"
                 end
 
                 if zone.production_ration and zone.production_ration_until then

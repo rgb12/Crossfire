@@ -227,6 +227,33 @@ function utils.getStorageConfig(zone)
     return Config.supply_storage[SupplyStorageTypes.MEDIUM_STORAGE]
 end
 
+---@param point vec3
+---@param coalition_side coalition.side
+---@return ZoneHandler|nil
+function utils.fetchClosestStorageZone(point, coalition_side)
+    local closest_zone = nil
+    local closest_distance = math.huge
+    local current_depot_zone = utils.fetchSuppliesZoneFromPoint(point, coalition_side)
+
+    for _, zone in ipairs(zones) do
+        if zone.side == coalition_side and zone.linked_supply_static_intact and zone.linked_supply_static then
+            local supply_static = StaticObject.getByName(zone.linked_supply_static)
+
+            if supply_static and supply_static:isExist() then
+                local distance = mist.utils.get2DDist(point, supply_static:getPoint())
+                local is_in_range = distance <= utils.getStorageConfig(zone).ctld_range
+
+                if (is_in_range or zone == current_depot_zone) and distance < closest_distance then
+                    closest_zone = zone
+                    closest_distance = distance
+                end
+            end
+        end
+    end
+
+    return closest_zone
+end
+
 ---@param zone table
 ---@return number
 function utils.getSupplyCapacity(zone)

@@ -1181,8 +1181,6 @@ Config = {
         packed_asset_prefix = "packed_",
         -- (int) Global limit for all placed assets
         max_placed_assets = 300,
-        -- (table<enum>)
-        allowed_load_zones = {ZoneTypes.FARP, ZoneTypes.AIRBASE, ZoneTypes.LOGISTICS, ZoneTypes.ROADBASE},
         -- (int) supplies carried by a supply crate
         supply_crate_supplies = 75,
         -- (string)
