@@ -1798,65 +1798,86 @@ function ctld.listSupplies(unit)
     local unit_point = unit:getPoint()
     local u_id = unit:getID()
 
-    local txt_heading = "Logistics SITREP:\n"
-    local txt_body = "\n"
+    local txt_heading = "LOGISTICS SITREP\n"
+    local txt_body = ""
     local coalition_supplies = 0
-    local relevant_zones = 0
+    local standing_storages = 0
     local closest_storage_zone = utils.fetchClosestStorageZone(unit_point, unit_coalition)
 
-    -- Detail the production rates
-    ---@type ZoneHandler[]
-    local sorted_zones = {}
+    local storages = {}
     for _, zone in ipairs(zones) do
-        if zone.side == unit_coalition then
-            table.insert(sorted_zones, zone)
+        if zone.side == unit_coalition and (zone.linked_supply_static_intact or zone.linked_supply_static_last_destroyed) then
+            local storage_point = zone.zone.point
+            local is_standing = false
+
+            if zone.linked_supply_static_intact and zone.linked_supply_static then
+                local supply_static = StaticObject.getByName(zone.linked_supply_static)
+
+                if supply_static and supply_static:isExist() then
+                    storage_point = supply_static:getPoint()
+                    is_standing = true
+                end
+            end
+
+            table.insert(storages, {
+                zone = zone,
+                distance = mist.utils.get2DDist(unit_point, storage_point),
+                is_standing = is_standing
+            })
         end
     end
 
-    table.sort(sorted_zones, function(a, b)
-        local a_level = a.level or 1
-        local b_level = b.level or 1
-        if a_level == b_level then
-            return (a.name or "") < (b.name or "")
-        end
-        return a_level > b_level
+    table.sort(storages, function(a, b)
+        return a.distance < b.distance
     end)
 
-    for _, zone in ipairs(sorted_zones) do
-
-            local zone_has_depot = zone.linked_statics and #zone.linked_statics > 0 and zone.linked_supply_static_intact == true
-
-            local current_cap = 0
-
-            local zone_production = 0
-            if zone_has_depot then
-                current_cap = utils.getSupplyCapacity(zone)
-
-                zone_production = utils.getSupplyProduction(zone)
-            end
-
-            local zone_supplies = zone.local_supplies or 0
-
-            if zone_supplies > 0 or zone_production > 0 then
-                relevant_zones = relevant_zones + 1
-                coalition_supplies = coalition_supplies + zone_supplies
-
-                if zone == closest_storage_zone then
-                    txt_heading = "Logistics SITREP\n\n".. zone_supplies .. " / " .. current_cap .. " supplies available at " .. zone.name .. ".\n"
-                end
-
-                if zone.production_ration and zone.production_ration_until then
-                    zone_production = math.floor(zone_production * zone.production_ration)
-                end
-
-                txt_body = txt_body .. "\n - ".. zone.name .. "            "..zone_supplies.."/"..current_cap.."      +".. zone_production .. " / minute"
-            end
+    for index, storage in ipairs(storages) do
+        if storage.is_standing then
+            table.remove(storages, index)
+            table.insert(storages, 1, storage)
+            break
+        end
     end
 
-    if relevant_zones == 0 then
-        txt_body = txt_body .. "\nNo coalition zones currently have supplies or production."
+    for index, storage in ipairs(storages) do
+        local zone = storage.zone
+        local distance_km = math.floor(storage.distance / 1000 + 0.5)
+
+        txt_body = txt_body .. string.format("\n%s  |  %d km", zone.name, distance_km)
+
+        if storage.is_standing then
+            local zone_supplies = zone.local_supplies or 0
+            local zone_production = utils.getSupplyProduction(zone)
+
+            if zone.production_ration and zone.production_ration_until then
+                zone_production = math.floor(zone_production * zone.production_ration)
+            end
+
+            standing_storages = standing_storages + 1
+            coalition_supplies = coalition_supplies + zone_supplies
+
+            txt_body = txt_body .. string.format("  |  %d/%d  |  +%d/min", zone_supplies, utils.getSupplyCapacity(zone), zone_production)
+
+            if zone == closest_storage_zone then
+                txt_body = txt_body .. "  |  IN RANGE"
+            end
+
+            if index == 1 then
+                txt_body = txt_body .. "\n"
+            end
+        else
+            local destroyed_time = zone.linked_supply_static_last_destroyed or timer.getTime()
+            local rebuild_time = utils.getStorageConfig(zone).rebuild_time
+            local time_remaining = math.ceil((destroyed_time + rebuild_time - timer.getTime()) / 60)
+
+            txt_body = txt_body .. string.format("  |  DESTROYED  |  %d min", math.max(time_remaining, 1))
+        end
+    end
+
+    if #storages == 0 then
+        txt_body = "\nNo coalition zones currently have a supply storage."
     else
-        txt_heading = txt_heading .. string.format("%d supplies across %d zone(s).\n", coalition_supplies, relevant_zones)
+        txt_heading = txt_heading .. string.format("%d supplies across %d storages\n", coalition_supplies, standing_storages)
     end
 
     trigger.action.outTextForUnit(u_id, txt_heading..txt_body, 20)
