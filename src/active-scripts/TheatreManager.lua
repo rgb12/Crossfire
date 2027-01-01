@@ -383,7 +383,7 @@ do
                                 if not enroute.stuck_since then
                                     enroute.stuck_since = timer.getTime()
                                     MissionLogger:info("Attack convoy " .. enroute.group_name .. " detected as stuck en route, starting timer.")
-                                elseif (timer.getTime() - enroute.stuck_since) > Config.stuck_convoy_timeout then
+                                elseif (timer.getTime() - enroute.stuck_since) > Config.attack_convoy_stuck_timeout then
                                     -- trigger.action.outTextForCoalition(enroute.side, "SITREP: Attack convoy to " .. enroute.to_zone.zone.name .. " got stuck en route and was removed.", 10)
                                     convoy_group:destroy()
                                     EnrouteManager.enroutes[i] = nil

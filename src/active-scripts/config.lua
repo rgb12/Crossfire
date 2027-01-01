@@ -1397,6 +1397,8 @@ Config = {
     -- (int) (seconds) time without movement after which a convoy is considered
     -- stuck and will be removed
     stuck_convoy_timeout = 8*60,
+    -- (int) (seconds) for attack convoys only, keep above 10 minutes
+    attack_convoy_stuck_timeout = 15*60,
     -- (int) (meters)
     attack_convoy_range = 60000,
     -- (int) (meters) stand-off distance an attack convoy stops at from each target before firing
