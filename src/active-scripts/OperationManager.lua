@@ -24,6 +24,7 @@
 ---@field time_limit_seconds number | nil
 ---@field deadline_time number | nil 
 ---@field operation_id string | nil
+---@field existing_containers SupplyContainer[]|nil containers already in the target zone when accepted
 ---@field marker_id number | nil
 ---@field escort_source "AI"|"PLAYER"|nil who flies the escorted flight
 ---@field escort_task_type string|nil AI task type or player operation type being escorted
@@ -1199,6 +1200,9 @@ do
                 if part.weight and part.weight > 2000 then
                     valid = false
                 end
+                if part.supply_amount then
+                    valid = false
+                end
                 if valid then
                     table.insert(eligible, part)
                 end
@@ -1500,8 +1504,6 @@ do
 
     function OperationManager:createAIRDROPOperation(target_zone)
         local required_supplies = Config.operations.upgrade_required_supplies
-        local supplies_per_crate = Config.ctld.supply_crate_supplies
-        local required_crates = math.ceil(required_supplies / math.max(supplies_per_crate, 1))
         ---@type Operation
         local op = {
             type = OperationTypes.AIRDROP,
@@ -1517,46 +1519,20 @@ do
             joint_op_join_code = nil,
             objectives = {
                 {
-                    description = "Successfully deliver supply crates (x"..required_crates..") to " .. target_zone.name .. " via air drop.",
+                    description = "Airdrop supply containers holding "..required_supplies.." supplies at " .. target_zone.name .. ", containers already or bought there do not count.",
                     completed = false,
-                    check = function(self, player_unit)
+                    check = function(self, player_unit, active_user_operation)
                         local zone = ZoneHandler.getFromName(target_zone.name)
                         if not zone then return false end
 
-                            local volume = {
-                                id = world.VolumeType.SPHERE,
-                                params = {
-                                    point = zone.zone.point,
-                                    radius = zone.zone.radius
-                                }
-                            }
+                            local containers = ctld.findDeliveredContainers(zone, active_user_operation.existing_containers)
+                            local delivered_supplies = ctld.countContainerSupplies(containers)
 
-                            local supply_crate_objs = {}
-                            world.searchObjects({Object.Category.CARGO}, volume, function(obj)
-                                if obj and obj:isExist() and obj.getVelocity and obj.getName and obj.getTypeName then
-                                    -- Only supply crates count toward reinforcement upgrades.
-                                    if ctld.isSupplyCrate(obj:getName()) then
-                                        local vel = obj:getVelocity()
-                                        local speed = math.sqrt(vel.x^2 + vel.y^2 + vel.z^2)
-                                        if speed < 1 then
-                                            table.insert(supply_crate_objs, obj)
-                                        end
-                                    end
-                                end
-                                return true
-                            end)
-
-                            if #supply_crate_objs >= required_crates then
-                                MissionLogger:info("Airdrop objective completed! Supply crates in zone: "..#supply_crate_objs)
+                            if delivered_supplies >= required_supplies then
+                                MissionLogger:info("Airdrop objective completed! Supplies delivered in zone: "..delivered_supplies)
 
                                 if zone.level < 4 then
-                                    -- Consume the required supply crates for the upgrade.
-                                    for i = 1, required_crates do
-                                        local crate_obj = supply_crate_objs[i]
-                                        if crate_obj and crate_obj:isExist() then
-                                            crate_obj:destroy()
-                                        end
-                                    end
+                                    ctld.spendContainerSupplies(containers, required_supplies)
 
                                     zone.level = zone.level + 1
                                     UnitHandler.updateZoneUnits(zone)
@@ -1580,8 +1556,6 @@ do
     ---@param target_zone ZoneHandler
     function OperationManager:createREINFORCEMENTOperation(target_zone)
         local required_supplies = Config.operations.upgrade_required_supplies
-        local supplies_per_crate = Config.ctld.supply_crate_supplies
-        local required_crates = math.ceil(required_supplies / math.max(supplies_per_crate, 1))
 
         ---@type Operation
         local op = {
@@ -1598,49 +1572,21 @@ do
             joint_op_join_code = nil,
             objectives = {
                 {
-                    description = "Unload x"..required_crates.. " supply crates at "..target_zone.name,
+                    description = "Unload supply containers holding "..required_supplies.." supplies at "..target_zone.name..", containers already or bought there do not count.",
                     completed = false,
-                    check = function(self_obj, player_unit)
+                    check = function(self_obj, player_unit, active_user_operation)
                         if not player_unit or not player_unit:isExist() then return false end
                         if player_unit:inAir() then return false end
 
                         if not target_zone:isPointInsideZone(player_unit:getPoint()) then return false end
 
-                        local objects = UnitHandler.findObjectsInZone(target_zone)
-                        if #objects == 0 then return false end
-                        ---@type Object[]
-                        local supply_crates_in_zone = {}
-                        for _,obj in pairs(objects) do
-                            MissionLogger:info(obj:getName())
-                            MissionLogger:info(ctld.isSupplyCrate(obj:getName()))
-                            if obj:isExist() and ctld.isSupplyCrate(obj:getName()) then
-
-                                local vel = obj:getVelocity()
-                                local speed = math.sqrt(vel.x^2 + vel.y^2 + vel.z^2)
-                                local point = obj:getPoint()
-
-                                local speed_ok = speed < 1
-
-                                MissionLogger:info(speed_ok)
-                                if speed_ok then
-                                    table.insert(supply_crates_in_zone,obj)
-                                end
-
-                            end
-                        end
-
-                        if #supply_crates_in_zone < required_crates then
+                        local containers = ctld.findDeliveredContainers(target_zone, active_user_operation.existing_containers)
+                        if ctld.countContainerSupplies(containers) < required_supplies then
                             return false
                         end
 
                         if target_zone.level < 4 then
-                            -- Consume the required supply crates for the upgrade.
-                            for i = 1, required_crates do
-                                local crate_obj = supply_crates_in_zone[i]
-                                if crate_obj and crate_obj:isExist() then
-                                    crate_obj:destroy()
-                                end
-                            end
+                            ctld.spendContainerSupplies(containers, required_supplies)
 
                             target_zone.level = target_zone.level + 1
                             UnitHandler.updateZoneUnits(target_zone)
@@ -3157,6 +3103,10 @@ do
                 manifest = accepted_mission.strategic_manifest,
                 loaded_parts = {}
             }
+        end
+
+        if zone_tgt and (accepted_mission.type == OperationTypes.AIRDROP or accepted_mission.type == OperationTypes.REINFORCEMENT) then
+            accepted_mission.existing_containers = ctld.findDeliveredContainers(zone_tgt)
         end
 
         if accepted_mission.type == OperationTypes.REINFORCEMENT then

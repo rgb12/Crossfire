@@ -254,6 +254,43 @@ function utils.fetchClosestStorageZone(point, coalition_side)
     return closest_zone
 end
 
+---@param coal_filter number
+---@param center vec3
+---@param range number
+---@return number[]
+function utils.drawSupplyFrame(coal_filter, center, range)
+    local mark_ids = {}
+    local color = Config.draw_color_palette.supply_storage_color
+    local half_size = Config.supply_storage_mark_size / 2
+    local corner_offset = range * math.sqrt(0.5)
+    local bracket_end = corner_offset * 0.6
+
+    local function markPoint(north, east)
+        return { x = center.x + north, y = center.y, z = center.z + east }
+    end
+
+    local function drawBracketLine(from_point, to_point)
+        local line_id = nextMarkId()
+        trigger.action.lineToAll(coal_filter, line_id, from_point, to_point, color, utils.LineStyle.SOLID, true)
+        table.insert(mark_ids, line_id)
+    end
+
+    for _, north in ipairs({1, -1}) do
+        for _, east in ipairs({1, -1}) do
+            local corner = markPoint(north * corner_offset, east * corner_offset)
+            drawBracketLine(corner, markPoint(north * bracket_end, east * corner_offset))
+            drawBracketLine(corner, markPoint(north * corner_offset, east * bracket_end))
+        end
+    end
+
+    local square_id = nextMarkId()
+    trigger.action.quadToAll(coal_filter, square_id, markPoint(half_size, -half_size), markPoint(half_size, half_size),
+        markPoint(-half_size, half_size), markPoint(-half_size, -half_size), color, color, utils.LineStyle.SOLID, true)
+    table.insert(mark_ids, square_id)
+
+    return mark_ids
+end
+
 ---@param zone table
 ---@return number
 function utils.getSupplyCapacity(zone)

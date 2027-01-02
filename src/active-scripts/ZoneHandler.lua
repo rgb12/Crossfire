@@ -292,35 +292,10 @@ do
             local supply_static = StaticObject.getByName(self.linked_supply_static)
             if not supply_static or not supply_static:isExist() then return end
 
-            local color = Config.draw_color_palette.supply_storage_color
-            local center = supply_static:getPoint()
-            local half_size = Config.supply_storage_mark_size / 2
-
-            local corner_offset = utils.getStorageConfig(self).ctld_range * math.sqrt(0.5)
-            local bracket_end = corner_offset * 0.6
-
-            local function markPoint(north, east)
-                return { x = center.x + north, y = center.y, z = center.z + east }
+            local storage_range = utils.getStorageConfig(self).ctld_range
+            for _, mark_id in ipairs(utils.drawSupplyFrame(coal_filter, supply_static:getPoint(), storage_range)) do
+                table.insert(self._storageMarkIds, mark_id)
             end
-
-            local function drawBracketLine(from_point, to_point)
-                local line_id = nextMarkId()
-                trigger.action.lineToAll(coal_filter, line_id, from_point, to_point, color, utils.LineStyle.SOLID, true)
-                table.insert(self._storageMarkIds, line_id)
-            end
-
-            for _, north in ipairs({1, -1}) do
-                for _, east in ipairs({1, -1}) do
-                    local corner = markPoint(north * corner_offset, east * corner_offset)
-                    drawBracketLine(corner, markPoint(north * bracket_end, east * corner_offset))
-                    drawBracketLine(corner, markPoint(north * corner_offset, east * bracket_end))
-                end
-            end
-
-            local square_id = nextMarkId()
-            trigger.action.quadToAll(coal_filter, square_id, markPoint(half_size, -half_size), markPoint(half_size, half_size),
-                markPoint(-half_size, half_size), markPoint(-half_size, -half_size), color, color, utils.LineStyle.SOLID, true)
-            table.insert(self._storageMarkIds, square_id)
         end
 
         if self.side == coalition.side.NEUTRAL then

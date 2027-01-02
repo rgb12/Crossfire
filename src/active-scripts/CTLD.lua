@@ -44,6 +44,34 @@ ctld.aircraft_limits = {
 ---@field category string|nil
 ---@field shape_name string|nil
 
+---@class SupplyContainer
+---@field id number
+---@field number number shown to players as "Container #1"
+---@field part part
+---@field supplies number
+---@field side coalition.side side that last put it down
+---@field name string|nil
+---@field point vec3|nil
+---@field heading number|nil
+---@field bought_point vec3|nil
+---@field is_on_ground boolean
+---@field carrier_id number|nil unit id of the aircraft carrying it
+---@field missing_checks number
+---@field spawned_time number mission time its DCS object was created
+---@field unloaded_checks number|nil set once it has been in a C-130
+
+---@type SupplyContainer[]
+ctld.supply_containers = {}
+
+---@type table<string,number>
+ctld.c130_spawn_times = {}
+
+---@type table<number,number[]>
+ctld.container_mark_ids = {}
+
+---@type table<number,string>
+ctld.drawn_container_piles = {}
+
 ---@type Asset[]
 ctld.placed_assets = {} -- store for persistence, save function will check all units and statics are alive before saving
 
@@ -130,6 +158,9 @@ end
 ---@field supply_amount number|nil
 ---@field squad_id string|nil
 ---@field troop_slots number|nil
+---@field cargo_slots number|nil
+---@field static_type string|nil
+---@field container SupplyContainer|nil
 
 ---@type part[]
 ctld.parts = {
@@ -179,7 +210,6 @@ ctld.parts = {
     {name = "SpGH_Dana", desc="SpGH DANA", weight = 1000, type = ctld.AssetTypes.VEHICLES, can_move = true, req_supplies = 100},
 
 
-    {name = CargoCrates.SUPPLY_CRATE, desc = "Supply Crate", weight = 100, type = ctld.AssetTypes.CARGO_CRATES, req_supplies = Config.ctld.supply_crate_supplies, supply_amount = Config.ctld.supply_crate_supplies},
     {name = "container_cargo",  desc = "Cargo Container",               weight = 1000, type = ctld.AssetTypes.CARGO_CRATES, req_supplies = 5},
     {name = "iso_container",    desc = "Large Container",     weight = 4000, type = ctld.AssetTypes.CARGO_CRATES, req_supplies = 5},
     {name = "iso_container_small",desc = "Small Container",   weight = 2000, type = ctld.AssetTypes.CARGO_CRATES, req_supplies = 5},
@@ -803,12 +833,20 @@ function ctld.initF10RadioMenu(group)
             ctld.unpack(unit)
         end)
 
+        missionCommands.addCommandForGroup(gr_id, "Pick Up Container", root_menu, function ()
+            ctld.pickUpContainer(unit)
+        end)
+
+        missionCommands.addCommandForGroup(gr_id, "Store Container", root_menu, function ()
+            ctld.storeContainer(unit)
+        end)
+
         missionCommands.addCommandForGroup(gr_id, "Unit Attack", root_menu, function ()
             ctld.unitAttack(unit)
         end)
 
         missionCommands.addCommandForGroup(gr_id, "Construct FARP", root_menu, function ()
-            -- Check if nearby supply crates can be consumed to assemble a FARP.
+            -- Check if nearby supply containers can be consumed to assemble a FARP.
             ctld.tryConstructFARP(unit)
         end)
 
@@ -899,16 +937,18 @@ function ctld.load(part, unit)
 
     local unit_pos = unit:getPoint()
     local load_zone = nil
+    local nearby_containers = {}
     local no_load_zone_text = ""
     if airlift_operation then
         load_zone = utils.getZoneOfUnitFromPosition(unit_pos)
         no_load_zone_text = "Cannot load: Not in a valid load zone."
     else
         load_zone = utils.fetchClosestStorageZone(unit_pos, unit:getCoalition())
-        no_load_zone_text = "Cannot load: No operational supply storage in range."
+        nearby_containers = ctld.findNearbyContainers(unit_pos, Config.ctld.supply_containers.range)
+        no_load_zone_text = "Cannot load: No operational supply storage or container in range."
     end
 
-    if not load_zone then
+    if not load_zone and #nearby_containers == 0 then
         trigger.action.outTextForUnit(unit_id, no_load_zone_text, 5)
         trigger.action.outSoundForUnit(unit_id, "transmission1.ogg")
         return
@@ -946,7 +986,7 @@ function ctld.load(part, unit)
     end
 
     if airlift_operation then
-        if airlift_operation.load_zone_name and load_zone.name ~= airlift_operation.load_zone_name then
+        if airlift_operation.load_zone_name and load_zone and load_zone.name ~= airlift_operation.load_zone_name then
             trigger.action.outTextForUnit(unit_id, "Airlift load must be performed at " .. airlift_operation.load_zone_name, 8)
             trigger.action.outSoundForUnit(unit_id, "transmission1.ogg")
             return
@@ -982,22 +1022,36 @@ function ctld.load(part, unit)
         end
     end
 
+    local required_supplies = part.req_supplies or 0
+
     if not airlift_operation then
         -- check local supplies
-        local supply_count = load_zone.local_supplies or 0
-        if part.req_supplies then
-            if supply_count < part.req_supplies then
-                trigger.action.outTextForUnit(unit_id, "Cannot load: Not enough supplies at "..load_zone.name.." for "..part.desc..". Requires "..part.req_supplies.." supplies.", 10)
-                trigger.action.outSoundForUnit(unit_id, "transmission1.ogg")
-                return
+        local supply_source_name = "the nearby containers"
+        local supply_count = ctld.countContainerSupplies(nearby_containers)
+        if load_zone then
+            local zone_supplies = load_zone.local_supplies or 0
+            if zone_supplies >= required_supplies or zone_supplies >= supply_count then
+                supply_source_name = load_zone.name
+                supply_count = zone_supplies
+                nearby_containers = {}
             end
+        end
+
+        if supply_count < required_supplies then
+            trigger.action.outTextForUnit(unit_id, "Cannot load: Not enough supplies at "..supply_source_name.." for "..part.desc..". Requires "..required_supplies.." supplies.", 10)
+            trigger.action.outSoundForUnit(unit_id, "transmission1.ogg")
+            return
+        end
+
+        if part.supply_amount and #ctld.supply_containers >= Config.ctld.supply_containers.max_containers then
+            trigger.action.outTextForUnit(unit_id, "Cannot load: Maximum supply containers reached ("..Config.ctld.supply_containers.max_containers..").", 10)
+            trigger.action.outSoundForUnit(unit_id, "transmission1.ogg")
+            return
         end
 
         -- check max parts
         if part.type == ctld.AssetTypes.CARGO_CRATES or part.type == ctld.AssetTypes.VEHICLES or part.type == ctld.AssetTypes.SAM then
-            if #user.parts >= aircraft_limit.max_parts then
-                trigger.action.outTextForUnit(unit_id,"Negative, cannot load part: "..part.desc..". Max parts limit reached.", 5)
-                trigger.action.outSoundForUnit(unit_id, "transmission1.ogg")
+            if not (part.supply_amount and user.is_dynamic_cargo) and not ctld.hasFreeSlots(part, unit, user.parts) then
                 return
             end
         elseif part.type == ctld.AssetTypes.TROOPS then
@@ -1019,19 +1073,12 @@ function ctld.load(part, unit)
     end
 
     -- Checks weight limit
-    if Config.ctld.enable_weighted_loading then
-        if not ctld.isDynamicCargoCapable(unit) then
-            local total_weight = 0
-            for _, p in ipairs(user.parts) do
-                total_weight = total_weight + p.weight
-            end
-            total_weight = total_weight + part.weight
-            if total_weight > aircraft_limit.weight_limit then
-                trigger.action.outTextForUnit(unit_id,"Negative, cannot load: "..part.desc..", weight limit exceeded ("..aircraft_limit.weight_limit.." kg)", 5)
-                trigger.action.outSoundForUnit(unit_id, "transmission1.ogg")
-                return
-            end
-        end
+    if ctld.isOverweight(part, unit, user.parts) then
+        return
+    end
+
+    if user.is_dynamic_cargo and not part.squad_id and not part.supply_amount and ctld.isAssetLimitReached(unit) then
+        return
     end
 
     -- Check if MOAB in stock
@@ -1062,10 +1109,31 @@ function ctld.load(part, unit)
 
     -- Add part to user's cargo
     if not airlift_operation then
-        load_zone.local_supplies = math.max((load_zone.local_supplies or 0) - (part.req_supplies or 0),0)
+        if #nearby_containers > 0 then
+            ctld.spendContainerSupplies(nearby_containers, required_supplies)
+        elseif load_zone then
+            load_zone.local_supplies = math.max((load_zone.local_supplies or 0) - required_supplies,0)
+        end
     end
 
-    table.insert(user.parts, part)
+    if part.supply_amount then
+        local container = ctld.createSupplyContainer(part, part.supply_amount, unit:getCoalition())
+        container.bought_point = unit_pos
+
+        if user.is_dynamic_cargo then
+            ctld.spawnSupplyContainer(container, ctld.getCargoSpawnPoint(unit))
+            trigger.action.outTextForUnit(unit_id, string.format("%s #%d weighing %d kg has been brought out and is at your 6 o'clock", part.desc, container.number, part.weight), 5)
+        else
+            ctld.loadContainer(container, unit, user)
+            trigger.action.outTextForUnit(unit_id, string.format("Loaded: %s #%d", part.desc, container.number), 5)
+        end
+        trigger.action.outSoundForUnit(unit_id, "transmission1.ogg")
+        return
+    end
+
+    if not user.is_dynamic_cargo then
+        table.insert(user.parts, part)
+    end
 
     if airlift_operation then
         airlift_operation.loaded_parts[part.name] = (airlift_operation.loaded_parts[part.name] or 0) + 1
@@ -1077,9 +1145,6 @@ function ctld.load(part, unit)
             -- Squads deploy as a multi-soldier group (inactive until unpacked).
             local def = InfantrySquads.getDef(part.squad_id)
             if def then InfantrySquads.spawnInactive(def, unit) end
-            for i = #user.parts, 1, -1 do
-                if user.parts[i] == part then table.remove(user.parts, i) break end
-            end
             trigger.action.outTextForUnit(unit_id, def and (def.desc .. " deployed (Unpack to activate).") or "Squad deployed.", 6)
             trigger.action.outSoundForUnit(unit_id, "transmission1.ogg")
         elseif part.type == ctld.AssetTypes.TROOPS then
@@ -1173,6 +1238,10 @@ function ctld.unpack(unit)
     world.searchObjects({Object.Category.CARGO, Object.Category.STATIC, Object.Category.UNIT}, vol, function(obj)
         if obj and obj:isExist() and obj.getName then
             local cargo_name = obj:getName()
+            if ctld.getContainerFromName(cargo_name) then
+                return true
+            end
+
             if obj:getCoalition() ~= unit:getCoalition() then
                 return true
             end
@@ -1265,31 +1334,7 @@ function ctld.unpack(unit)
         local crates_required = part.crates_required or 1
         local available_crates = #crate_data.objs
 
-        if part.name == CargoCrates.SUPPLY_CRATE and (part.supply_amount or 0) > 0 then
-            for _, crate_obj in ipairs(crate_data.objs) do
-                if crate_obj and crate_obj:isExist() then
-                    local crate_point = crate_obj:getPoint()
-                    local target_zone = utils.fetchClosestStorageZone(crate_point, unit:getCoalition())
-                    if not target_zone then
-                        trigger.action.outTextForUnit(unit_id, "Negative, cannot unpack supply crate: no operational supply storage in range.", 5)
-                        trigger.action.outSoundForUnit(unit_id, "transmission1.ogg")
-                    else
-                        local zone_cap = utils.getSupplyCapacity(target_zone)
-                        local current_supplies = target_zone.local_supplies or 0
-                        local amount = part.supply_amount or 0
-                        if current_supplies + amount > zone_cap then
-                            trigger.action.outTextForUnit(unit_id, string.format("Negative, cannot unpack supply crate: %s can not hold more supplies.", target_zone.name), 5)
-                            trigger.action.outSoundForUnit(unit_id, "transmission1.ogg")
-                        else
-                            target_zone.local_supplies = current_supplies + amount
-                            trigger.action.outTextForUnit(unit_id, string.format("Unpacked %s and restored %d supplies to %s.", part.desc, amount, target_zone.name), 5)
-                            trigger.action.outSoundForUnit(unit_id, "transmission1.ogg")
-                            crate_obj:destroy()
-                        end
-                    end
-                end
-            end
-        elseif available_crates < crates_required then
+        if available_crates < crates_required then
             trigger.action.outTextForUnit(unit_id,
                 string.format("Negative, %s requires %d crates, only %d available.", part.desc, crates_required, available_crates), 5)
             trigger.action.outSoundForUnit(unit_id, "transmission1.ogg")
@@ -1534,6 +1579,10 @@ function ctld.unload(unit)
     end
 
     local part_to_spawn = user.parts[#user.parts]
+    if not part_to_spawn.squad_id and not part_to_spawn.container and ctld.isAssetLimitReached(unit) then
+        return
+    end
+
     if part_to_spawn.squad_id then
         local def = InfantrySquads.getDef(part_to_spawn.squad_id)
         if def then
@@ -1550,6 +1599,13 @@ function ctld.unload(unit)
                 return
             end
         end
+    elseif part_to_spawn.container then
+        part_to_spawn.container.side = unit:getCoalition()
+        if not ctld.spawnSupplyContainer(part_to_spawn.container, ctld.getCargoSpawnPoint(unit)) then
+            trigger.action.outTextForUnit(unit_id, "Cannot unload "..part_to_spawn.desc.." here.", 5)
+            trigger.action.outSoundForUnit(unit_id, "transmission1.ogg")
+            return
+        end
     elseif part_to_spawn.type == ctld.AssetTypes.TROOPS then
         ctld.spawnTroop(unit, part_to_spawn)
     else
@@ -1560,6 +1616,8 @@ function ctld.unload(unit)
 
     if part.squad_id then
         trigger.action.outTextForUnit(unit_id, "Deployed "..part.desc.." (Unpack to activate).", 6)
+    elseif part.container then
+        trigger.action.outTextForUnit(unit_id, string.format("Unloaded %s #%d (%d supplies)", part.desc, part.container.number, part.container.supplies), 5)
     else
         trigger.action.outTextForUnit(unit_id,"Unloaded "..part.desc, 5)
     end
@@ -1587,7 +1645,7 @@ function ctld.unloadCargoBay(unit)
     local bay_objs = {}
     world.searchObjects({Object.Category.CARGO, Object.Category.STATIC}, vol, function(obj)
         if obj and obj:isExist() and obj.getName
-        and obj:getCoalition() == unit_side
+        and (obj:getCoalition() == unit_side or ctld.getContainerFromName(obj:getName()))
         and ctld.isPackedAsset(obj:getName())
         and ctld.isObjectInUnitCargoBay(obj, unit) then
             table.insert(bay_objs, obj)
@@ -1649,6 +1707,7 @@ function ctld.unloadCargoBay(unit)
         local current_name = obj:getName()
         local original_name = current_name:gsub("^CRG:", "")
         local name = original_name
+        local container = ctld.getContainerFromName(original_name)
         local country = obj:getCountry() or unit:getCountry()
         local ok, mass = pcall(function() return obj:getCargoWeight() end)
         if not ok or type(mass) ~= "number" or mass <= 0 then mass = nil end
@@ -1682,6 +1741,17 @@ function ctld.unloadCargoBay(unit)
         if crate then
             if obj:isExist() then obj:destroy() end
 
+            if container then
+                container.id = tonumber(name:match("_(%d+)$")) or container.id
+                container.name = name
+                container.point = point
+                container.heading = crate_heading
+                container.side = unit_side
+                container.is_on_ground = true
+                container.unloaded_checks = nil
+                container.spawned_time = timer.getTime()
+            end
+
             for _, asset in ipairs(ctld.placed_assets) do
                 if asset.unit_name == original_name then
                     asset.unit_name = name
@@ -1708,6 +1778,8 @@ function ctld.unloadCargoBay(unit)
             MissionLogger:info(string.format("Failed to respawn unloaded cargo %s (%s), kept in cargo bay", name, type_name))
         end
     end
+
+    ctld.drawSupplyContainers()
 
     local msg = string.format("Unloaded %d crate(s): %s", #unloaded_descs, table.concat(unloaded_descs, ", "))
     if failed_count > 0 then
@@ -1874,15 +1946,645 @@ function ctld.listSupplies(unit)
         end
     end
 
+    local container_range = Config.ctld.supply_containers.range
+    local visible_containers = {}
+    for _, container in ipairs(ctld.supply_containers) do
+        if container.is_on_ground and container.point then
+            local is_in_range = mist.utils.get2DDist(unit_point, container.point) <= container_range
+
+            if container.side == unit_coalition or is_in_range then
+                table.insert(visible_containers, container)
+            end
+        end
+    end
+
+    local container_piles = ctld.getContainerPiles(visible_containers)
+    table.sort(container_piles, function(a, b)
+        return mist.utils.get2DDist(unit_point, a.point) < mist.utils.get2DDist(unit_point, b.point)
+    end)
+
     if #storages == 0 then
         txt_body = "\nNo coalition zones currently have a supply storage."
     else
         txt_heading = txt_heading .. string.format("%d supplies across %d storages\n", coalition_supplies, standing_storages)
     end
 
+    if #container_piles > 0 and #storages ~= 1 then
+        txt_body = txt_body .. "\n"
+    end
+
+    for _, pile in ipairs(container_piles) do
+        local pile_distance = mist.utils.get2DDist(unit_point, pile.point)
+
+        txt_body = txt_body .. string.format("\n%s  |  %d km  |  %d", ctld.describeContainers(pile.containers),
+            math.floor(pile_distance / 1000 + 0.5), pile.supplies)
+
+        if pile_distance <= container_range then
+            txt_body = txt_body .. "  |  IN RANGE"
+        end
+    end
+
     trigger.action.outTextForUnit(u_id, txt_heading..txt_body, 20)
     trigger.action.outSoundForUnit(u_id, "Radio squelch.ogg")
 
+end
+
+function ctld.registerSupplyContainers()
+    for index, size in ipairs(Config.ctld.supply_containers.sizes) do
+        table.insert(ctld.parts, index, {
+            name = "supply_" .. size.id,
+            desc = size.desc,
+            weight = size.weight,
+            type = ctld.AssetTypes.CARGO_CRATES,
+            req_supplies = size.supplies,
+            supply_amount = size.supplies,
+            cargo_slots = size.cargo_slots,
+            static_type = size.static_type
+        })
+    end
+end
+
+---@param part part
+---@param supplies number
+---@param side coalition.side
+---@return SupplyContainer
+function ctld.createSupplyContainer(part, supplies, side)
+    local number = 1
+    local last_container = ctld.supply_containers[#ctld.supply_containers]
+    if last_container then
+        number = last_container.number + 1
+    end
+
+    ---@type SupplyContainer
+    local container = {
+        id = ctld.getNextGroupId(),
+        number = number,
+        part = part,
+        supplies = supplies,
+        side = side,
+        is_on_ground = false,
+        missing_checks = 0,
+        spawned_time = timer.getTime()
+    }
+    table.insert(ctld.supply_containers, container)
+    return container
+end
+
+---@param container SupplyContainer
+---@param point vec3
+---@param heading number|nil
+---@return boolean
+function ctld.spawnSupplyContainer(container, point, heading)
+    local country_id = 82 -- UN Peace Keepers
+    if not Config.ctld.supply_containers.neutral then
+        country_id = country.id.CJTF_BLUE
+        if container.side == coalition.side.RED then
+            country_id = country.id.CJTF_RED
+        end
+    end
+
+    local container_static = mist.dynAddStatic({
+        type = container.part.static_type,
+        name = Config.ctld.packed_asset_prefix .. container.part.name .. "_" .. container.id,
+        country = country_id,
+        category = "Cargos",
+        x = point.x,
+        y = point.z,
+        heading = heading or 0,
+        mass = container.part.weight
+    })
+    if not container_static then return false end
+
+    container.name = container_static.name
+    container.point = point
+    container.heading = heading or 0
+    container.carrier_id = nil
+    container.is_on_ground = true
+    container.missing_checks = 0
+    container.spawned_time = timer.getTime()
+    ctld.drawSupplyContainers()
+    return true
+end
+
+---@param container SupplyContainer
+---@param unit Unit
+---@param user ctld_user
+function ctld.loadContainer(container, unit, user)
+    container.carrier_id = unit:getID()
+    container.is_on_ground = false
+    user.unit = unit
+
+    table.insert(user.parts, {
+        name = container.part.name,
+        desc = container.part.desc,
+        weight = container.part.weight,
+        type = container.part.type,
+        cargo_slots = container.part.cargo_slots,
+        container = container
+    })
+end
+
+---@param container SupplyContainer
+---@return StaticObject|nil
+function ctld.getContainerObject(container)
+    if not container.name then return nil end
+
+    for _, object_name in ipairs({container.name, "CRG:" .. container.name}) do
+        local container_object = StaticObject.getByName(object_name)
+        if container_object and container_object:isExist() then
+            return container_object
+        end
+    end
+    return nil
+end
+
+---@param object_name string
+---@return SupplyContainer|nil
+function ctld.getContainerFromName(object_name)
+    local container_id = object_name:match(Config.ctld.packed_asset_prefix .. "supply_.-_(%d+)")
+    if not container_id then return nil end
+
+    for _, container in ipairs(ctld.supply_containers) do
+        if container.id == tonumber(container_id) then
+            return container
+        end
+    end
+    return nil
+end
+
+---@param object Object
+---@return boolean
+function ctld.isContainerOnGround(object)
+    if ctld.isInCargoBay(object:getName()) then return false end
+
+    local point = object:getPoint()
+    local ground_y = land.getHeight({ x = point.x, y = point.z })
+    return point.y <= ground_y + Config.operations.strategic_airlift.boarded_object_height_agl
+end
+
+---@param point vec3
+---@param radius number
+---@return SupplyContainer[] containers closest first
+function ctld.findNearbyContainers(point, radius)
+    local containers = {}
+    local volume = {
+        id = world.VolumeType.SPHERE,
+        params = { point = point, radius = radius }
+    }
+
+    world.searchObjects({Object.Category.STATIC, Object.Category.CARGO}, volume, function(object)
+        if object and object:isExist() and object.getName then
+            local container = ctld.getContainerFromName(object:getName())
+
+            if container and ctld.isContainerOnGround(object) and not utils.tableContains(containers, container) then
+                container.name = object:getName()
+                container.point = object:getPoint()
+                container.is_on_ground = true
+                table.insert(containers, container)
+            end
+        end
+        return true
+    end)
+
+    table.sort(containers, function(a, b)
+        return mist.utils.get2DDist(point, a.point) < mist.utils.get2DDist(point, b.point)
+    end)
+    return containers
+end
+
+---@param zone ZoneHandler
+---@param existing_containers SupplyContainer[]|nil containers to leave out
+---@return SupplyContainer[]
+function ctld.findDeliveredContainers(zone, existing_containers)
+    local containers = {}
+
+    for _, object in ipairs(UnitHandler.findObjectsInZone(zone)) do
+        local container = ctld.getContainerFromName(object:getName())
+
+        if container and not ctld.isInCargoBay(object:getName()) and not utils.tableContains(containers, container)
+        and not utils.tableContains(existing_containers or {}, container)
+        and not (container.bought_point and zone:isPointInsideZone(container.bought_point))
+        and mist.vec.mag(object:getVelocity()) < 1 then
+            table.insert(containers, container)
+        end
+    end
+    return containers
+end
+
+---@param containers SupplyContainer[]
+---@return number
+function ctld.countContainerSupplies(containers)
+    local supplies = 0
+    for _, container in ipairs(containers) do
+        supplies = supplies + container.supplies
+    end
+    return supplies
+end
+
+---@param containers SupplyContainer[]
+---@param amount number
+function ctld.spendContainerSupplies(containers, amount)
+    for _, container in ipairs(containers) do
+        local taken_supplies = math.min(container.supplies, amount)
+        container.supplies = container.supplies - taken_supplies
+        amount = amount - taken_supplies
+
+        if container.supplies <= 0 then
+            ctld.removeSupplyContainer(container)
+        end
+    end
+    ctld.drawSupplyContainers()
+end
+
+---@param container SupplyContainer
+function ctld.removeSupplyContainer(container)
+    local container_object = ctld.getContainerObject(container)
+    if container_object then
+        container_object:destroy()
+    end
+
+    for i = #ctld.supply_containers, 1, -1 do
+        if ctld.supply_containers[i] == container then
+            table.remove(ctld.supply_containers, i)
+        end
+    end
+end
+
+---@param unit Unit
+function ctld.pickUpContainer(unit)
+    local unit_id = unit:getID()
+    trigger.action.outSoundForUnit(unit_id, "transmission1.ogg")
+
+    if unit:inAir() then
+        trigger.action.outTextForUnit(unit_id, "Cannot pick up a container while airborne.", 5)
+        return
+    end
+
+    if ctld.airlift_operation_tracking[unit_id] then
+        trigger.action.outTextForUnit(unit_id, "Cannot pick up a container during Strategic Airlift operations.", 5)
+        return
+    end
+
+    if ctld.isDynamicCargoCapable(unit) then
+        trigger.action.outTextForUnit(unit_id, "Use the aircraft cargo system to load containers.", 5)
+        return
+    end
+
+    local container = ctld.findNearbyContainers(unit:getPoint(), Config.ctld.search_radius)[1]
+    if not container then
+        trigger.action.outTextForUnit(unit_id, string.format("No supply container within %d m.", Config.ctld.search_radius), 5)
+        return
+    end
+
+    local user = ctld.users[unit_id]
+    if not user then
+        user = { parts = {}, unit = unit, is_dynamic_cargo = false }
+        ctld.users[unit_id] = user
+    end
+
+    if not ctld.hasFreeSlots(container.part, unit, user.parts) or ctld.isOverweight(container.part, unit, user.parts) then
+        return
+    end
+
+    local container_object = ctld.getContainerObject(container)
+    if container_object then
+        container_object:destroy()
+    end
+
+    ctld.loadContainer(container, unit, user)
+    ctld.drawSupplyContainers()
+    trigger.action.outTextForUnit(unit_id, string.format("Picked up %s #%d (%d supplies)", container.part.desc, container.number, container.supplies), 5)
+end
+
+---@param unit Unit
+function ctld.storeContainer(unit)
+    local unit_id = unit:getID()
+    trigger.action.outSoundForUnit(unit_id, "transmission1.ogg")
+
+    if unit:inAir() then
+        trigger.action.outTextForUnit(unit_id, "Cannot store a container while airborne.", 5)
+        return
+    end
+
+    local container = ctld.findNearbyContainers(unit:getPoint(), Config.ctld.search_radius)[1]
+    if not container then
+        trigger.action.outTextForUnit(unit_id, string.format("No supply container within %d m, unload it first.", Config.ctld.search_radius), 5)
+        return
+    end
+
+    local storage_zone = utils.fetchClosestStorageZone(container.point, unit:getCoalition())
+    if not storage_zone then
+        trigger.action.outTextForUnit(unit_id, "Cannot store the container: No operational supply storage in range.", 5)
+        return
+    end
+
+    local free_space = utils.getSupplyCapacity(storage_zone) - (storage_zone.local_supplies or 0)
+    local stored_supplies = math.min(free_space, container.supplies)
+    if stored_supplies <= 0 then
+        trigger.action.outTextForUnit(unit_id, string.format("Cannot store the container: %s can not hold more supplies.", storage_zone.name), 5)
+        return
+    end
+
+    storage_zone.local_supplies = (storage_zone.local_supplies or 0) + stored_supplies
+    ctld.spendContainerSupplies({container}, stored_supplies)
+    trigger.action.outTextForUnit(unit_id, string.format("Stored %d supplies at %s, %d left in the container.",
+        stored_supplies, storage_zone.name, container.supplies), 5)
+end
+
+---@param object_name string
+function ctld.handleContainerDestroyed(object_name)
+    local container = ctld.getContainerFromName(object_name)
+    if not container or container.carrier_id then return end
+
+    timer.scheduleFunction(function()
+        if container.carrier_id or ctld.getContainerObject(container) then return end
+        if not utils.tableContains(ctld.supply_containers, container) then return end
+
+        ctld.removeSupplyContainer(container)
+        ctld.drawSupplyContainers()
+
+        trigger.action.outTextForCoalition(container.side, string.format("Sector ALERT: %s #%d destroyed, %d supplies were lost.",
+            container.part.desc, container.number, container.supplies), 15)
+        trigger.action.outSoundForCoalition(container.side, "alert1.ogg")
+    end, {}, timer.getTime() + 2)
+end
+
+function ctld.refreshSupplyContainers()
+    local max_missing_checks = 1800
+
+    for i = #ctld.supply_containers, 1, -1 do
+        local container = ctld.supply_containers[i]
+
+        if container.carrier_id then
+            local user = ctld.users[container.carrier_id]
+
+            if not user or not user.unit:isExist() then
+                table.remove(ctld.supply_containers, i)
+
+                for part_index = #(user and user.parts or {}), 1, -1 do
+                    if user.parts[part_index].container == container then
+                        table.remove(user.parts, part_index)
+                    end
+                end
+            end
+        else
+            local container_object = ctld.getContainerObject(container)
+
+            if not container_object then
+                container.is_on_ground = false
+                container.missing_checks = container.missing_checks + 1
+
+                if container.missing_checks >= max_missing_checks then
+                    table.remove(ctld.supply_containers, i)
+                end
+            elseif ctld.isContainerOnGround(container_object) then
+                container.point = container_object:getPoint()
+                container.is_on_ground = true
+                container.missing_checks = 0
+
+                if mist.vec.mag(container_object:getVelocity()) < 1 then
+                    if container.unloaded_checks then
+                        container.unloaded_checks = container.unloaded_checks + 1
+
+                        if container.unloaded_checks >= 2 then
+                            ctld.respawnContainer(container, container_object)
+                        end
+                    elseif ctld.isHiddenFromC130(container) then
+                        ctld.respawnContainer(container, container_object)
+                    end
+                end
+            else
+                container.is_on_ground = false
+                container.missing_checks = 0
+
+                local aircraft = ctld.getCargoAircraft(container_object:getPoint())
+                if aircraft then
+                    container.side = aircraft:getCoalition()
+
+                    if aircraft:getTypeName() == "C-130J-30" then
+                        container.unloaded_checks = 0
+                    end
+                end
+            end
+        end
+    end
+
+    ctld.drawSupplyContainers()
+end
+
+---@param container SupplyContainer
+---@return boolean
+function ctld.isHiddenFromC130(container)
+    local staging_range = 100
+    local cargo_system_start_time = 10
+    local is_hidden = false
+
+    for unit_name, spawn_time in pairs(ctld.c130_spawn_times) do
+        local aircraft = Unit.getByName(unit_name)
+
+        if aircraft and aircraft:isExist() and not aircraft:inAir()
+        and mist.utils.get2DDist(aircraft:getPoint(), container.point) <= staging_range then
+            if container.spawned_time > spawn_time then
+                return false
+            end
+
+            if timer.getTime() >= spawn_time + cargo_system_start_time and mist.vec.mag(aircraft:getVelocity()) < 1 then
+                is_hidden = true
+            end
+        end
+    end
+
+    if not is_hidden then return false end
+    return not ctld.hasAircraftAbove(container.point)
+end
+
+---@param point vec3
+---@return boolean
+function ctld.hasAircraftAbove(point)
+    local has_aircraft = false
+    local volume = {
+        id = world.VolumeType.SPHERE,
+        params = { point = point, radius = 50 }
+    }
+
+    world.searchObjects({Object.Category.UNIT}, volume, function(object)
+        if object and object:isExist() and object:inAir() then
+            has_aircraft = true
+            return false
+        end
+        return true
+    end)
+    return has_aircraft
+end
+
+---@param container SupplyContainer
+---@param container_object StaticObject
+function ctld.respawnContainer(container, container_object)
+    local point = container_object:getPoint()
+    local heading = mist.getHeading(container_object, true)
+    container_object:destroy()
+
+    container.id = ctld.getNextGroupId()
+    container.unloaded_checks = nil
+
+    timer.scheduleFunction(function()
+        if not utils.tableContains(ctld.supply_containers, container) then return end
+
+        ctld.spawnSupplyContainer(container, point, heading)
+        MissionLogger:info("Container #" .. container.number .. " respawned for the C-130 as " .. container.name)
+    end, {}, timer.getTime() + 1)
+end
+
+---@param point vec3
+---@return Unit|nil
+function ctld.getCargoAircraft(point)
+    local aircraft = nil
+    local volume = {
+        id = world.VolumeType.SPHERE,
+        params = { point = point, radius = 30 }
+    }
+
+    world.searchObjects({Object.Category.UNIT}, volume, function(object)
+        if object and object:isExist() and ctld.isDynamicCargoCapable(object) then
+            aircraft = object
+            return false
+        end
+        return true
+    end)
+    return aircraft
+end
+
+---@class ContainerPile
+---@field point vec3
+---@field supplies number
+---@field containers SupplyContainer[]
+
+---@param containers SupplyContainer[]
+---@return ContainerPile[]
+function ctld.getContainerPiles(containers)
+    local pile_radius = 100
+    local piles = {}
+
+    for _, container in ipairs(containers) do
+        local container_pile = nil
+        for _, pile in ipairs(piles) do
+            if mist.utils.get2DDist(pile.point, container.point) <= pile_radius then
+                container_pile = pile
+                break
+            end
+        end
+
+        if not container_pile then
+            container_pile = { point = container.point, supplies = 0, containers = {} }
+            table.insert(piles, container_pile)
+        end
+
+        container_pile.supplies = container_pile.supplies + container.supplies
+        table.insert(container_pile.containers, container)
+    end
+    return piles
+end
+
+---@param containers SupplyContainer[]
+---@return string
+function ctld.describeContainers(containers)
+    local numbers = {}
+    for _, container in ipairs(containers) do
+        table.insert(numbers, "#" .. container.number)
+    end
+
+    if #numbers == 1 then
+        return "Container " .. numbers[1]
+    end
+    return "Containers " .. table.concat(numbers, ", ")
+end
+
+function ctld.drawSupplyContainers()
+    if not Config.enable_supply_storage_marks then return end
+
+    for _, side in ipairs({coalition.side.BLUE, coalition.side.RED}) do
+        local side_containers = {}
+        for _, container in ipairs(ctld.supply_containers) do
+            if container.side == side and container.is_on_ground and container.point then
+                table.insert(side_containers, container)
+            end
+        end
+
+        local piles = ctld.getContainerPiles(side_containers)
+        local piles_text = ""
+        for _, pile in ipairs(piles) do
+            piles_text = piles_text .. string.format("%d %d;", pile.point.x, pile.point.z)
+        end
+
+        if piles_text ~= (ctld.drawn_container_piles[side] or "") then
+            for _, mark_id in ipairs(ctld.container_mark_ids[side] or {}) do
+                trigger.action.removeMark(mark_id)
+            end
+
+            ctld.drawn_container_piles[side] = piles_text
+            ctld.container_mark_ids[side] = {}
+            for _, pile in ipairs(piles) do
+                for _, mark_id in ipairs(utils.drawSupplyFrame(side, pile.point, Config.ctld.supply_containers.range)) do
+                    table.insert(ctld.container_mark_ids[side], mark_id)
+                end
+            end
+        end
+    end
+end
+
+---@param saved_containers table[]|nil
+function ctld.restoreSupplyContainers(saved_containers)
+    for _, saved_container in ipairs(saved_containers or {}) do
+        local part = ctld.findPartByName(saved_container.part_name)
+
+        if part and part.supply_amount then
+            local container = ctld.createSupplyContainer(part, saved_container.supplies, saved_container.side)
+            container.number = saved_container.number or container.number
+            ctld.spawnSupplyContainer(container, saved_container.point, saved_container.heading)
+        else
+            MissionLogger:warn("Skipping saved supply container, size missing from the config: " .. tostring(saved_container.part_name))
+        end
+    end
+end
+
+---@param part part
+---@param unit Unit
+---@param loaded_parts part[]
+---@return boolean
+function ctld.hasFreeSlots(part, unit, loaded_parts)
+    local max_slots = ctld.getAircraftLimit(unit).max_parts
+    local needed_slots = part.cargo_slots or 1
+    local used_slots = 0
+    for _, loaded_part in ipairs(loaded_parts) do
+        used_slots = used_slots + (loaded_part.cargo_slots or 1)
+    end
+
+    if used_slots + needed_slots <= max_slots then return true end
+
+    trigger.action.outTextForUnit(unit:getID(), string.format("Negative, cannot load part: %s. Max parts limit reached (needs %d, %d of %d used).",
+        part.desc, needed_slots, used_slots, max_slots), 5)
+    trigger.action.outSoundForUnit(unit:getID(), "transmission1.ogg")
+    return false
+end
+
+---@param part part
+---@param unit Unit
+---@param loaded_parts part[]
+---@return boolean
+function ctld.isOverweight(part, unit, loaded_parts)
+    if not Config.ctld.enable_weighted_loading or ctld.isDynamicCargoCapable(unit) then return false end
+
+    local weight_limit = ctld.getAircraftLimit(unit).weight_limit
+    local total_weight = part.weight
+    for _, loaded_part in ipairs(loaded_parts) do
+        total_weight = total_weight + loaded_part.weight
+    end
+
+    if total_weight <= weight_limit then return false end
+
+    trigger.action.outTextForUnit(unit:getID(),"Negative, cannot load: "..part.desc..", weight limit exceeded ("..weight_limit.." kg)", 5)
+    trigger.action.outSoundForUnit(unit:getID(), "transmission1.ogg")
+    return true
 end
 
 function ctld.getAircraftLimit(unit)
@@ -1909,7 +2611,9 @@ function ctld.listOnboardCargo(unit)
     local cargo_list = "Loaded Cargo:\n"
     local part_count = {}
     for _, part in ipairs(user.parts) do
-        if part_count[part.desc] == nil then
+        if part.container then
+            cargo_list = cargo_list .. string.format("%s #%d (%d supplies)\n", part.desc, part.container.number, part.container.supplies)
+        elseif part_count[part.desc] == nil then
             part_count[part.desc] = 1
         else
             part_count[part.desc] = part_count[part.desc] + 1
@@ -1918,20 +2622,14 @@ function ctld.listOnboardCargo(unit)
     for part_desc, count in pairs(part_count) do
         -- find the amount of crates required to build
         local crates_required = 1
-        local supply_amount = nil
         for _, part in ipairs(ctld.parts) do
             if part.desc == part_desc then
                 crates_required = part.crates_required or 1
-                supply_amount = part.supply_amount
                 break
             end
         end
 
-        if supply_amount then
-            cargo_list = cargo_list .. string.format("%s x%d (stores: %d supplies)\n", part_desc, count, supply_amount)
-        else
-            cargo_list = cargo_list .. string.format("%s x%d (required: %s)\n", part_desc, count,crates_required)
-        end
+        cargo_list = cargo_list .. string.format("%s x%d (required: %s)\n", part_desc, count,crates_required)
     end
 
     --weight
@@ -1998,30 +2696,47 @@ function ctld.getPointAtDirection(unit, offset, direction_in_radian)
     return { x = point.x + xOffset, z = point.z + zOffset, y = point.y }
 end
 
----Find nearby placed supply crates of the given coalition.
----@param point vec3
----@param coalition_side coalition.side
----@param radius number
----@return StaticObject[]
-function ctld.findNearbySupplyCrates(point, coalition_side, radius)
-    local found = {}
-    local vol = {
-        id = world.VolumeType.SPHERE,
-        params = { point = point, radius = radius }
-    }
+---@param unit Unit
+---@return vec3
+function ctld.getCargoSpawnPoint(unit)
+    if unit:getTypeName() == "C-130J-30" then
+        return ctld.getPointAt6Oclock(unit, ctld.getSecureDistanceFromUnit(unit))
+    end
+    return ctld.getPointAt12Oclock(unit, ctld.getSecureDistanceFromUnit(unit))
+end
 
-    world.searchObjects({Object.Category.STATIC, Object.Category.CARGO}, vol, function(obj)
-        if obj and obj:isExist() and obj.getName and obj.getCoalition
-        and obj:getCoalition() == coalition_side then
-            local part_name = ctld.getPackedPartName(obj:getName())
-            if part_name == CargoCrates.SUPPLY_CRATE then
-                table.insert(found, obj)
-            end
+function ctld.cleanPlacedAssets()
+    for i = #ctld.placed_assets, 1, -1 do
+        local asset = ctld.placed_assets[i]
+        local asset_object = nil
+
+        if asset.is_group and asset.group_name then
+            asset_object = Group.getByName(asset.group_name)
+        elseif asset.type == ctld.AssetTypes.CARGO_CRATES or asset.type == ctld.AssetTypes.STATIC then
+            asset_object = StaticObject.getByName(asset.unit_name) or StaticObject.getByName("CRG:" .. asset.unit_name)
+        else
+            asset_object = Unit.getByName(asset.unit_name)
         end
-        return true
-    end)
 
-    return found
+        if not asset_object or not asset_object:isExist() then
+            table.remove(ctld.placed_assets, i)
+        end
+    end
+end
+
+---@param unit Unit
+---@return boolean
+function ctld.isAssetLimitReached(unit)
+    local op_context = ctld.fetchOperationContextForUnit(unit)
+    if op_context and op_context.operation_id then return false end
+    if #ctld.placed_assets < Config.ctld.max_placed_assets then return false end
+
+    ctld.cleanPlacedAssets()
+    if #ctld.placed_assets < Config.ctld.max_placed_assets then return false end
+
+    trigger.action.outTextForUnit(unit:getID(), "Maximum placed assets limit reached ("..Config.ctld.max_placed_assets..").", 5)
+    trigger.action.outSoundForUnit(unit:getID(), "transmission1.ogg")
+    return true
 end
 
 ---Pick the first unused FARP name from Config.ctld.FARP_names.
@@ -2203,11 +2918,10 @@ function ctld.tryConstructFARP(unit)
     local unit_id = unit:getID()
     local unit_pos = unit:getPoint()
     local coalition_side = unit:getCoalition()
-    local search_radius = Config.ctld.search_radius or 100
     local current_zone = utils.getZoneOfUnitFromPosition(unit_pos)
 
     local farp_cfg = Config.ctld.farp_construction or {}
-    local required_crates = farp_cfg.required_supply_crates or 4
+    local required_supplies = farp_cfg.required_supplies or 300
     local min_zone_distance = farp_cfg.min_zone_distance or 5000
     local spawn_distance = farp_cfg.spawn_distance or 150
 
@@ -2239,12 +2953,13 @@ function ctld.tryConstructFARP(unit)
         return false
     end
 
-    -- Require enough nearby supply crates to build the FARP.
-    local crates = ctld.findNearbySupplyCrates(unit_pos, coalition_side, search_radius)
-    if #crates < required_crates then
+    -- Require enough supplies in the nearby containers to build the FARP.
+    local containers = ctld.findNearbyContainers(unit_pos, Config.ctld.supply_containers.range)
+    local available_supplies = ctld.countContainerSupplies(containers)
+    if available_supplies < required_supplies then
         trigger.action.outTextForUnit(unit_id, string.format(
-            "Cannot construct FARP. Requires %d supply crates nearby, found %d.",
-            required_crates, #crates), 10)
+            "Cannot construct FARP. Requires %d supplies in nearby containers, found %d.",
+            required_supplies, available_supplies), 10)
         trigger.action.outSoundForUnit(unit_id, "transmission1.ogg")
         return false
     end
@@ -2275,14 +2990,7 @@ function ctld.tryConstructFARP(unit)
         return false
     end
 
-    -- Consume the supply crates used to construct the FARP.
-    for i = 1, required_crates do
-        local crate = crates[i]
-        if crate and crate:isExist() then
-            crate:destroy()
-        end
-    end
-
+    ctld.spendContainerSupplies(containers, required_supplies)
 
     ctld.displayConstructedFarp(farp, unit_id)
     return true
@@ -2320,13 +3028,6 @@ end
 ---@param part part
 function ctld.spawnCargoCrate(unit,part)
     local op_context = ctld.fetchOperationContextForUnit(unit)
-
-    if (not op_context or not op_context.operation_id)
-    and #ctld.placed_assets >= Config.ctld.max_placed_assets then
-        trigger.action.outTextForUnit(unit:getID(), "Cannot load: Maximum placed assets limit reached ("..Config.ctld.max_placed_assets..").", 5)
-        return
-    end
-
 
     local point = ctld.getPointAt12Oclock(unit, ctld.getSecureDistanceFromUnit(unit))
     if unit:getTypeName() == "C-130J-30" then
@@ -2373,12 +3074,6 @@ end
 ---@param part part
 function ctld.spawnTroop(unit,part)
     local op_context = ctld.fetchOperationContextForUnit(unit)
-
-    if (not op_context or not op_context.operation_id)
-    and #ctld.placed_assets >= Config.ctld.max_placed_assets then
-        trigger.action.outTextForUnit(unit:getID(), "Cannot load: Maximum placed assets limit reached ("..Config.ctld.max_placed_assets..").", 5)
-        return
-    end
 
     local point = ctld.getPointAt12Oclock(unit, ctld.getSecureDistanceFromUnit(unit))
     if unit:getTypeName() == "C-130J-30" then
@@ -2692,20 +3387,4 @@ function ctld.clearOperationLoads(operation_id)
             ctld.operation_contexts[unit_id] = nil
         end
     end
-end
-
----@param object_name string
----@return boolean
-function ctld.isSupplyCrate(object_name)
-    local packed_name = ctld.getPackedPartName(object_name)
-    if packed_name and packed_name == CargoCrates.SUPPLY_CRATE then
-        return true
-    end
-
-    -- Fallback: require packed prefix and supply crate key in name
-    local cleaned = tostring(object_name):gsub("^CRG:", "")
-    if not string.find(cleaned, Config.ctld.packed_asset_prefix, 1, true) then
-        return false
-    end
-    return string.find(cleaned, CargoCrates.SUPPLY_CRATE, 1, true) ~= nil
 end

@@ -48,6 +48,10 @@ function ev:onEvent(event)
         if unit and unit.getCategory and unit:getCategory() == Object.Category.UNIT and unit.getCoalition and unit.isExist
         and unit:isExist() and unit.getPlayerName and unit:getPlayerName() then
 
+            if unit:getTypeName() == "C-130J-30" then
+                ctld.c130_spawn_times[unit:getName()] = timer.getTime()
+            end
+
             local function checkSpawnAllowed() -- Slot blocker
                 if not unit or not unit.isExist or not unit:isExist() or not unit.getCoalition then return end
                 MissionLogger:info("Slot blocker checking for ".. unit:getName())
@@ -463,6 +467,10 @@ function ev:onEvent(event)
 
         if unit and unit.getName and Object.getCategory(unit) == Object.Category.STATIC then
             MissionLogger:info("Static unit destroyed: " .. unit:getName())
+        end
+
+        if unit and unit.getName then
+            ctld.handleContainerDestroyed(unit:getName())
         end
     elseif event.id == world.event.S_EVENT_SHOT and event.weapon then
         if Config.moab and Config.moab.enabled and moabIsMoabWeapon(event.weapon) then

@@ -172,8 +172,8 @@ Config = {
         -- zone if it lies within this distance of the frontline. Keeps
         -- reinforcements near the fighting instead of upgrading deep rear zones.
         reinforcement_max_distance_to_frontline = 60*1000,
-        -- (int) supplies required to upgrade a zone via AIRDROP / REINFORCEMENT (ex:
-        -- 300 with 50/crate => 6 supply crates)
+        -- (int) supplies required to upgrade a zone via AIRDROP / REINFORCEMENT, taken
+        -- from the supply containers delivered in the zone
         upgrade_required_supplies = 300,
 
         -- (table)
@@ -1180,9 +1180,61 @@ Config = {
         -- (string)
         packed_asset_prefix = "packed_",
         -- (int) Global limit for all placed assets
-        max_placed_assets = 300,
-        -- (int) supplies carried by a supply crate
-        supply_crate_supplies = 75,
+        max_placed_assets = 500,
+        -- (table) containers carrying supplies, usable as a storage by both sides once on the ground
+        supply_containers = {
+            -- (bool) spawned as neutral objects, if disabled they belong to the side that last put them down
+            neutral = true,
+            -- (int) maximum containers in the mission, shared by both sides
+            max_containers = 100,
+            -- (int) (meters) CTLD can use the supplies of the containers within this distance
+            range = 300,
+            -- (table) REQUIRES MISSION RESTART. container sizes, in menu order
+            sizes = {
+                {
+                    -- (string) unique, letters only
+                    id = "small",
+                    -- (string)
+                    desc = "Small Supply Container",
+                    -- (string) DCS cargo type
+                    static_type = "cds_crate",
+                    -- (int) supplies carried, this is also the price
+                    supplies = 75,
+                    -- (int) parts it counts for in the aircraft max parts limit
+                    cargo_slots = 1,
+                    -- (int) (kg)
+                    weight = 400,
+                },
+                {
+                    -- (string) unique, letters only
+                    id = "medium",
+                    -- (string)
+                    desc = "Medium Supply Container",
+                    -- (string) DCS cargo type
+                    static_type = "iso_container_small",
+                    -- (int) supplies carried, this is also the price
+                    supplies = 200,
+                    -- (int) parts it counts for in the aircraft max parts limit
+                    cargo_slots = 2,
+                    -- (int) (kg)
+                    weight = 1500,
+                },
+                {
+                    -- (string) unique, letters only
+                    id = "large",
+                    -- (string)
+                    desc = "Large Supply Container",
+                    -- (string) DCS cargo type
+                    static_type = "iso_container",
+                    -- (int) supplies carried, this is also the price
+                    supplies = 500,
+                    -- (int) parts it counts for in the aircraft max parts limit
+                    cargo_slots = 4,
+                    -- (int) (kg)
+                    weight = 4000,
+                },
+            },
+        },
         -- (string)
         cargo_crate_template = "container_cargo",
         -- (int) (meters)
@@ -1192,8 +1244,8 @@ Config = {
 
         -- (table) constructed FARP requirements (CTLD-built FARPs, not zone FARPs)
         farp_construction = {
-            -- (int) number of nearby unpacked supply crates consumed to build a FARP
-            required_supply_crates = 4,
+            -- (int) supplies taken from the nearby supply containers to build a FARP
+            required_supplies = 300,
             -- (int) (meters) minimum distance a constructed FARP must be from ANY zone
             min_zone_distance = 5000,
             -- (int) (meters) distance ahead of the constructing aircraft's nose where the FARP is centered,

@@ -146,6 +146,82 @@ function Jupiter:onEvent(event)
             ctld.FARPs = {}
             trigger.action.outText("Jupiter: Cleared all CTLD cached placed assets.", 5)
             cmd_executed = true
+        elseif command == "-spawncontainer" then
+            local wanted_size = param1 and param1:lower() or "all"
+            local side = coalition.side.BLUE
+            if args[4] and args[4]:lower() == "red" then
+                side = coalition.side.RED
+            end
+
+            local spawned_count = 0
+            for _, size in ipairs(Config.ctld.supply_containers.sizes) do
+                local part = ctld.findPartByName("supply_" .. size.id)
+                if part and (wanted_size == "all" or wanted_size == size.id) then
+                    local container = ctld.createSupplyContainer(part, tonumber(param2) or size.supplies, side)
+                    ctld.spawnSupplyContainer(container, { x = vec3.x + spawned_count * 15, y = vec3.y, z = vec3.z })
+                    spawned_count = spawned_count + 1
+                end
+            end
+
+            if spawned_count > 0 then
+                trigger.action.outText("Jupiter: Spawned "..spawned_count.." supply container(s).", 5)
+                cmd_executed = true
+            else
+                trigger.action.outText("Jupiter: Usage -spawncontainer:<small, medium, large or all>:<supplies>:<blue or red>", 8)
+            end
+        elseif command == "-containers" then
+            ctld.refreshSupplyContainers()
+            local containers_text = "Jupiter: "..#ctld.supply_containers.." supply containers, "..#ctld.placed_assets.." CTLD assets"
+            for _, container in ipairs(ctld.supply_containers) do
+                local state = "not found"
+                if container.carrier_id then
+                    state = "in a helicopter"
+                elseif container.is_on_ground then
+                    state = "on the ground"
+                elseif ctld.getContainerObject(container) then
+                    state = "in a cargo bay or in the air"
+                end
+
+                local side_name = "BLUE"
+                if container.side == coalition.side.RED then
+                    side_name = "RED"
+                end
+
+                containers_text = containers_text .. string.format("\n%s #%d  |  %d  |  %s  |  %s", container.part.desc, container.number, container.supplies, side_name, state)
+            end
+            MissionLogger:info(containers_text)
+            trigger.action.outText(containers_text, 25)
+            cmd_executed = true
+        elseif command == "-clearcontainers" then
+            for i = #ctld.supply_containers, 1, -1 do
+                if not ctld.supply_containers[i].carrier_id then
+                    ctld.removeSupplyContainer(ctld.supply_containers[i])
+                end
+            end
+            ctld.drawSupplyContainers()
+            trigger.action.outText("Jupiter: Removed all supply containers on the map.", 5)
+            cmd_executed = true
+        elseif command == "-ctldlimit" then
+            Config.ctld.max_placed_assets = tonumber(param1) or 500
+            trigger.action.outText("Jupiter: CTLD asset limit set to "..Config.ctld.max_placed_assets..", "..#ctld.placed_assets.." used.", 5)
+            cmd_executed = true
+        elseif command == "-upgradeop" then
+            local closest_zone, dist = getClosestZone(vec3)
+            if closest_zone and dist <= 10000 and closest_zone.side ~= coalition.side.NEUTRAL then
+                local manager = (closest_zone.side == coalition.side.BLUE) and TheatreCommander.blue_op_manager or TheatreCommander.red_op_manager
+                local operation = nil
+                if param1 and param1:lower() == "airdrop" then
+                    operation = manager:createAIRDROPOperation(closest_zone)
+                else
+                    operation = manager:createREINFORCEMENTOperation(closest_zone)
+                end
+                table.insert(manager.available_operations, 1, operation)
+                CommandHandler.requestMenuRefresh(closest_zone.side)
+                trigger.action.outText("Jupiter: Added "..operation.type.." operation "..operation.operation_name.." ("..operation.code..") at "..closest_zone.name..".", 10)
+                cmd_executed = true
+            else
+                trigger.action.outText("Jupiter: No friendly or enemy zone found within 10km for an upgrade operation.", 5)
+            end
         elseif command == "-logstats" then
             MissionLogger:info(stats)
             cmd_executed = true
@@ -372,19 +448,21 @@ function Jupiter:onEvent(event)
             -- Define search volume
             local volS = {
                 id = world.VolumeType.SPHERE,
-                params = { point = vec3, radius = radius }
+                params = { point = { x = vec3.x, y = land.getHeight({ x = vec3.x, y = vec3.z }), z = vec3.z }, radius = radius }
             }
 
             -- Callback function to destroy found objects
             local function killObject(obj, val)
-                if obj and obj:isExist() then
+                if obj and obj:isExist() and not (obj.getPlayerName and obj:getPlayerName()) then
+                    local object_name = obj:getName()
                     obj:destroy()
+                    ctld.handleContainerDestroyed(object_name)
                     count = count + 1
                 end
                 return true
             end
 
-            world.searchObjects({Object.Category.UNIT,Object.Category.STATIC}, volS, killObject)
+            world.searchObjects({Object.Category.UNIT,Object.Category.STATIC,Object.Category.CARGO}, volS, killObject)
 
             trigger.action.outText(string.format("Jupiter: Destroyed %d objects in %dm radius.", count, radius), 5)
             cmd_executed = true

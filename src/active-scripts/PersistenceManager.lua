@@ -505,6 +505,22 @@ do
                     end
                 end
             end
+
+            ctld.refreshSupplyContainers()
+            PersistenceManager.data.supply_containers = {}
+            for _, container in ipairs(ctld.supply_containers) do
+                if container.point then
+                    table.insert(PersistenceManager.data.supply_containers, {
+                        number = container.number,
+                        part_name = container.part.name,
+                        supplies = container.supplies,
+                        side = container.side,
+                        point = container.point,
+                        heading = container.heading
+                    })
+                end
+            end
+
             PersistenceManager.data.ctld_last_group_id = mist.getNextGroupId()
             PersistenceManager.data.ctld_last_unit_id = mist.getNextUnitId()
         end
@@ -1030,6 +1046,8 @@ do
                 end
             end
         end
+
+        ctld.restoreSupplyContainers(PersistenceManager.data.supply_containers)
 
         MissionLogger:info("Mission state successfully restored.")
         --trigger.action.outText("Persistence, restored from last save.", 10)

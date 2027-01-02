@@ -312,6 +312,14 @@ do
         TheatreCommander:smokeFrontline()
     end
 
+    function TheatreCommander:tick_2s()
+        timer.scheduleFunction(function ()
+            self:tick_2s()
+        end, {}, timer.getTime() + 2)
+
+        ctld.refreshSupplyContainers()
+    end
+
     function TheatreCommander:tick_15s(loop)
         if loop then
             timer.scheduleFunction(function ()
@@ -530,6 +538,8 @@ do
         timer.scheduleFunction(function ()
             self:tick_15s(true)
         end, {}, timer.getTime() + 15)
+
+        self:tick_2s()
     end
 
     function TheatreCommander:restartMission()
@@ -1457,6 +1467,8 @@ do
         if Config._enable_external_config then
             PersistenceManager:loadUserOverrides()
         end
+
+        ctld.registerSupplyContainers()
 
         UnitHandler.validateGroupTemplates()
 

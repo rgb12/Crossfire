@@ -506,8 +506,7 @@ CargoCrates = {
     ContainerClean = "M92_10Ft_Container",
     MOAB = "gbu_43b_airdrop",
     LargeContainer = "iso_container",
-    SmallContainer = "iso_container_small",
-    SUPPLY_CRATE = "cds_crate"
+    SmallContainer = "iso_container_small"
 }
 
 ---@enum StockTypes
