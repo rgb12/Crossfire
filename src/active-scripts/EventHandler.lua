@@ -48,6 +48,8 @@ function ev:onEvent(event)
         if unit and unit.getCategory and unit:getCategory() == Object.Category.UNIT and unit.getCoalition and unit.isExist
         and unit:isExist() and unit.getPlayerName and unit:getPlayerName() then
 
+            ctld.resetCargo(unit)
+
             if unit:getTypeName() == "C-130J-30" then
                 ctld.c130_spawn_times[unit:getName()] = timer.getTime()
             end

@@ -1200,10 +1200,8 @@ Config = {
                     static_type = "cds_crate",
                     -- (int) supplies carried, this is also the price
                     supplies = 75,
-                    -- (int) parts it counts for in the aircraft max parts limit
-                    cargo_slots = 1,
                     -- (int) (kg)
-                    weight = 400,
+                    weight = 600,
                 },
                 {
                     -- (string) unique, letters only
@@ -1214,8 +1212,6 @@ Config = {
                     static_type = "iso_container_small",
                     -- (int) supplies carried, this is also the price
                     supplies = 200,
-                    -- (int) parts it counts for in the aircraft max parts limit
-                    cargo_slots = 2,
                     -- (int) (kg)
                     weight = 1500,
                 },
@@ -1228,10 +1224,8 @@ Config = {
                     static_type = "iso_container",
                     -- (int) supplies carried, this is also the price
                     supplies = 500,
-                    -- (int) parts it counts for in the aircraft max parts limit
-                    cargo_slots = 4,
                     -- (int) (kg)
-                    weight = 4000,
+                    weight = 3600,
                 },
             },
         },
@@ -1256,8 +1250,6 @@ Config = {
         allow_unpacking_in_zones = true,
         -- (bool) WARN this is needed for operations and ctld units to work
         allow_unloading_in_zones = true,
-        -- (bool)
-        enable_weighted_loading = false,
 
         -- (table<string>)
         FARP_names = {

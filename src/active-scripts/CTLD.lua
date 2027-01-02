@@ -14,22 +14,20 @@ ctld.AssetTypes = {
 
 ---@class acft_limits
 ---@field aircraft_type string
----@field max_parts number
 ---@field max_troops number
----@field weight_limit number
 
 ---@type acft_limits[]
 ctld.aircraft_limits = {
-    {aircraft_type = "UH-1H",       max_parts = 2,  max_troops = 8, weight_limit = 2000},
-    {aircraft_type = "Mi-8MT",      max_parts = 3,  max_troops = 12, weight_limit = 2000},
-    {aircraft_type = "Mi-24P",     max_parts = 2,  max_troops = 8, weight_limit = 2500},
-    {aircraft_type = "CH-47Fbl1",   max_parts = 6,  max_troops = 30, weight_limit = 10000},
-    {aircraft_type = "C-130J-30",   max_parts = 12, max_troops = 60, weight_limit = 20000},
-    {aircraft_type = "SA342L",     max_parts = 1,  max_troops = 4, weight_limit = 800},
-    {aircraft_type = "SA342M",     max_parts = 1,  max_troops = 4, weight_limit = 800},
-    {aircraft_type = "SA342Mistral",max_parts = 1,  max_troops = 4, weight_limit = 800},
-    {aircraft_type = "SA342Minigun",max_parts = 1,  max_troops = 4, weight_limit = 800},
-    {aircraft_type = "UH-60L",      max_parts = 2,  max_troops = 8, weight_limit = 2000},
+    {aircraft_type = "UH-1H",       max_troops = 8},
+    {aircraft_type = "Mi-8MT",      max_troops = 12},
+    {aircraft_type = "Mi-24P",     max_troops = 8},
+    {aircraft_type = "CH-47Fbl1",   max_troops = 30},
+    {aircraft_type = "C-130J-30",   max_troops = 60},
+    {aircraft_type = "SA342L",     max_troops = 4},
+    {aircraft_type = "SA342M",     max_troops = 4},
+    {aircraft_type = "SA342Mistral",max_troops = 4},
+    {aircraft_type = "SA342Minigun",max_troops = 4},
+    {aircraft_type = "UH-60L",      max_troops = 8},
 }
 
 ---@class Asset
@@ -158,27 +156,26 @@ end
 ---@field supply_amount number|nil
 ---@field squad_id string|nil
 ---@field troop_slots number|nil
----@field cargo_slots number|nil
 ---@field static_type string|nil
 ---@field container SupplyContainer|nil
 
 ---@type part[]
 ctld.parts = {
     {name = "Hawk ln",          desc = "HAWK Launcher",       weight = 2000, type = ctld.AssetTypes.SAM, group_requirement = "Hawk Battery", req_supplies = 100},
-    {name = "Hawk tr",          desc = "HAWK Track Radar",    weight = 500, type = ctld.AssetTypes.SAM, group_requirement = "Hawk Battery", req_supplies = 400},
-    {name = "Hawk sr",          desc = "HAWK Search Radar",   weight = 500, type = ctld.AssetTypes.SAM, group_requirement = "Hawk Battery", req_supplies = 400},
-    {name = "Hawk pcp",         desc = "HAWK PCP",            weight = 200, type = ctld.AssetTypes.SAM, group_requirement = "Hawk Battery", req_supplies = 100},
-    {name = "Hawk cwar",        desc = "HAWK CWAR",           weight = 200, type = ctld.AssetTypes.SAM, group_requirement = "Hawk Battery", req_supplies = 100},
+    {name = "Hawk tr",          desc = "HAWK Track Radar",    weight = 1500, type = ctld.AssetTypes.SAM, group_requirement = "Hawk Battery", req_supplies = 400},
+    {name = "Hawk sr",          desc = "HAWK Search Radar",   weight = 1500, type = ctld.AssetTypes.SAM, group_requirement = "Hawk Battery", req_supplies = 400},
+    {name = "Hawk pcp",         desc = "HAWK PCP",            weight = 1000, type = ctld.AssetTypes.SAM, group_requirement = "Hawk Battery", req_supplies = 100},
+    {name = "Hawk cwar",        desc = "HAWK CWAR",           weight = 1000, type = ctld.AssetTypes.SAM, group_requirement = "Hawk Battery", req_supplies = 100},
 
 
     {name = "NASAMS_LN_C",          desc = "NASAMS Launcher 120C",       weight = 2000, type = ctld.AssetTypes.SAM, group_requirement = "NASAMS System", req_supplies = 100},
-    {name = "NASAMS_Radar_MPQ64F1",          desc = "NASAMS Search/Track Radar",    weight = 500, type = ctld.AssetTypes.SAM, group_requirement = "NASAMS System", req_supplies = 400},
-    {name = "NASAMS_Command_Post",          desc = "NASAMS Command Post",   weight = 500, type = ctld.AssetTypes.SAM, group_requirement = "NASAMS System", req_supplies = 50},
+    {name = "NASAMS_Radar_MPQ64F1",          desc = "NASAMS Search/Track Radar",    weight = 1500, type = ctld.AssetTypes.SAM, group_requirement = "NASAMS System", req_supplies = 400},
+    {name = "NASAMS_Command_Post",          desc = "NASAMS Command Post",   weight = 1000, type = ctld.AssetTypes.SAM, group_requirement = "NASAMS System", req_supplies = 50},
 
-    {name = "Patriot ln", desc = "Patriot Launcher",    weight = 2000, type = ctld.AssetTypes.SAM, group_requirement = "Patriot Battery", req_supplies = 150},
-    {name = "Patriot str", desc = "Patriot Radar", weight = 1000, type = ctld.AssetTypes.SAM, group_requirement = "Patriot Battery", req_supplies = 600},
-    {name = "Patriot ECS", desc = "Patriot ECS", weight = 500, type = ctld.AssetTypes.SAM, group_requirement = "Patriot Battery", req_supplies = 150},
-    {name = "Patriot AMG", desc = "Patriot AMG (optional)", weight = 500, type = ctld.AssetTypes.SAM, group_requirement = "Patriot Battery", req_supplies = 150},
+    {name = "Patriot ln", desc = "Patriot Launcher",    weight = 4000, type = ctld.AssetTypes.SAM, group_requirement = "Patriot Battery", req_supplies = 150},
+    {name = "Patriot str", desc = "Patriot Radar", weight = 5000, type = ctld.AssetTypes.SAM, group_requirement = "Patriot Battery", req_supplies = 600},
+    {name = "Patriot ECS", desc = "Patriot ECS", weight = 3000, type = ctld.AssetTypes.SAM, group_requirement = "Patriot Battery", req_supplies = 150},
+    {name = "Patriot AMG", desc = "Patriot AMG (optional)", weight = 3000, type = ctld.AssetTypes.SAM, group_requirement = "Patriot Battery", req_supplies = 150},
 
 
     {name = "Soldier stinger",  desc = "Stinger",     weight = 100, type = ctld.AssetTypes.TROOPS, req_supplies = 5},
@@ -187,34 +184,34 @@ ctld.parts = {
     {name = "Paratrooper RPG-16", desc = "Paratrooper RPG-16", weight = 100, type = ctld.AssetTypes.TROOPS, req_supplies = 5},
 
 
-    {name = "M1097 Avenger", desc="M1097 Avenger", weight = 3900, type = ctld.AssetTypes.SAM, crates_required = 2, can_move = true, req_supplies = 300},
-    {name = "Roland ADS", desc="Roland ADS", weight = 5000, type = ctld.AssetTypes.SAM, crates_required = 2, can_move = true, req_supplies = 400},
+    {name = "M1097 Avenger", desc="M1097 Avenger", weight = 2000, type = ctld.AssetTypes.SAM, crates_required = 2, can_move = true, req_supplies = 300},
+    {name = "Roland ADS", desc="Roland ADS", weight = 4000, type = ctld.AssetTypes.SAM, crates_required = 2, can_move = true, req_supplies = 400},
     {name = "Gepard", desc="Gepard AAA", weight = 5000, type = ctld.AssetTypes.SAM, crates_required = 2, can_move = true, req_supplies = 400},
-    {name = "HEMTT_C-RAM_Phalanx", desc="LPWS C-RAM", weight = 7000, type = ctld.AssetTypes.SAM, crates_required = 3, can_move = true, req_supplies = 600},
+    {name = "HEMTT_C-RAM_Phalanx", desc="LPWS C-RAM", weight = 4000, type = ctld.AssetTypes.SAM, crates_required = 3, can_move = true, req_supplies = 600},
 
     {name = "M1043 HMMWV Armament", desc="Humvee - MG", weight = 2000, type = ctld.AssetTypes.VEHICLES, can_move = true, req_supplies = 150},
     {name = "M1045 HMMWV TOW", desc="Humvee - TOW", weight = 2000, type = ctld.AssetTypes.VEHICLES, can_move = true, req_supplies = 200},
-    {name = "MaxxPro_MRAP", desc="Light Tank - MRAP", weight = 14500, type = ctld.AssetTypes.VEHICLES, can_move = true, req_supplies = 300, crates_required = 2},
+    {name = "MaxxPro_MRAP", desc="Light Tank - MRAP", weight = 4000, type = ctld.AssetTypes.VEHICLES, can_move = true, req_supplies = 300, crates_required = 2},
 
-    {name = "LAV-25", desc="Med Tank - LAV-25", weight = 12800, type = ctld.AssetTypes.VEHICLES, can_move = true, req_supplies = 100, crates_required = 3},
+    {name = "LAV-25", desc="Med Tank - LAV-25", weight = 3000, type = ctld.AssetTypes.VEHICLES, can_move = true, req_supplies = 100, crates_required = 3},
 
-    {name = "M-1 Abrams", desc="Heavy Tank - Abrams", weight = 10000, type = ctld.AssetTypes.VEHICLES, crates_required = 4, can_move = true, req_supplies = 150},
+    {name = "M-1 Abrams", desc="Heavy Tank - Abrams", weight = 5000, type = ctld.AssetTypes.VEHICLES, crates_required = 4, can_move = true, req_supplies = 150},
 
     {name = "Hummer", desc="Hummer - JTAC", weight = 1000, type = ctld.AssetTypes.VEHICLES, req_supplies = 50},
-    {name = "M 818", desc="M-818 Ammo Truck", weight = 1000, type = ctld.AssetTypes.VEHICLES, req_supplies = 80},
-    {name = "M978 HEMTT Tanker", desc="M978 HEMTT Tanker", weight = 1000, type = ctld.AssetTypes.VEHICLES, req_supplies = 80},
+    {name = "M 818", desc="M-818 Ammo Truck", weight = 2000, type = ctld.AssetTypes.VEHICLES, req_supplies = 80},
+    {name = "M978 HEMTT Tanker", desc="M978 HEMTT Tanker", weight = 2000, type = ctld.AssetTypes.VEHICLES, req_supplies = 80},
 
-    {name = "FPS-117", desc="EWR Radar", weight = 10000, type = ctld.AssetTypes.VEHICLES, crates_required = 5, req_supplies = 800},
+    {name = "FPS-117", desc="EWR Radar", weight = 3000, type = ctld.AssetTypes.VEHICLES, crates_required = 5, req_supplies = 800},
 
-    {name = "MLRS", desc="MLRS", weight = 1000, type = ctld.AssetTypes.VEHICLES, can_move = true, req_supplies = 100},
-    {name = "SpGH_Dana", desc="SpGH DANA", weight = 1000, type = ctld.AssetTypes.VEHICLES, can_move = true, req_supplies = 100},
+    {name = "MLRS", desc="MLRS", weight = 5000, type = ctld.AssetTypes.VEHICLES, can_move = true, req_supplies = 100},
+    {name = "SpGH_Dana", desc="SpGH DANA", weight = 5000, type = ctld.AssetTypes.VEHICLES, can_move = true, req_supplies = 100},
 
 
     {name = "container_cargo",  desc = "Cargo Container",               weight = 1000, type = ctld.AssetTypes.CARGO_CRATES, req_supplies = 5},
     {name = "iso_container",    desc = "Large Container",     weight = 4000, type = ctld.AssetTypes.CARGO_CRATES, req_supplies = 5},
     {name = "iso_container_small",desc = "Small Container",   weight = 2000, type = ctld.AssetTypes.CARGO_CRATES, req_supplies = 5},
     {name = "M92_10Ft_Container",desc = "Clean Container",    weight = 1500, type = ctld.AssetTypes.CARGO_CRATES, req_supplies = 5},
-    {name = "gbu_43b_airdrop",  desc = "MOAB",                 weight = 9000, type = ctld.AssetTypes.CARGO_CRATES},
+    {name = "gbu_43b_airdrop",  desc = "MOAB",                 weight = 9800, type = ctld.AssetTypes.CARGO_CRATES},
     {name = "cds_barrels",     desc = "CDS Barrels",        weight = 200, type = ctld.AssetTypes.CARGO_CRATES, req_supplies = 5},
     --{name = "cds_crate",       desc = "CDS Crate",           weight = 200, type = ctld.AssetTypes.CARGO_CRATES},
 }
@@ -766,7 +763,7 @@ InfantrySquads = {} do
     ---@param unit Unit carrier (used to read the current logistics zone level, if any)
     ---@return string label
     function InfantrySquads.menuLabel(part, unit)
-        local base = part.desc .. " (" .. (part.req_supplies or 0) .. ")"
+        local base = ctld.getPartLabel(part)
         local def = part.squad_id and InfantrySquads.getDef(part.squad_id) or nil
         if not (def and def.behaviour == InfantrySquads.Behaviours.ENGINEER) then
             return base
@@ -875,7 +872,7 @@ function ctld.initF10RadioMenu(group)
                 if not skip then
                     local label = part.squad_id
                         and InfantrySquads.menuLabel(part, unit)
-                        or (part.desc .. " ("..(part.req_supplies or 0)..")")
+                        or ctld.getPartLabel(part)
                     table.insert(troop_commands, {
                         name = label,
                         func = function ()
@@ -886,7 +883,7 @@ function ctld.initF10RadioMenu(group)
                 end
             elseif part.type == ctld.AssetTypes.CARGO_CRATES then
                 table.insert(cargo_crate_commands, {
-                    name = part.desc .. " ("..(part.req_supplies or 0)..")",
+                    name = ctld.getPartLabel(part),
                     func = function ()
                         ctld.load(part, unit)
                     end,
@@ -894,7 +891,7 @@ function ctld.initF10RadioMenu(group)
                 })
             elseif part.type == ctld.AssetTypes.VEHICLES then
                 table.insert(vehicle_commands, {
-                    name = part.desc .. " ("..(part.req_supplies or 0)..")",
+                    name = ctld.getPartLabel(part),
                     func = function ()
                         ctld.load(part, unit)
                     end,
@@ -902,7 +899,7 @@ function ctld.initF10RadioMenu(group)
                 })
             elseif part.type == ctld.AssetTypes.SAM then
                 table.insert(sam_commands, {
-                    name = part.desc .. " ("..(part.req_supplies or 0)..")",
+                    name = ctld.getPartLabel(part),
                     func = function ()
                         ctld.load(part, unit)
                     end,
@@ -977,7 +974,7 @@ function ctld.load(part, unit)
         user = ctld.users[unit_id]
     end
     if not user then return end
-    -- Checks weight and max parts / troops limits
+    -- Checks max troops limits
     local aircraft_limit = ctld.getAircraftLimit(unit)
     if not aircraft_limit then
         trigger.action.outTextForUnit(unit_id, "Aircraft type not supported.", 5)
@@ -1049,12 +1046,8 @@ function ctld.load(part, unit)
             return
         end
 
-        -- check max parts
-        if part.type == ctld.AssetTypes.CARGO_CRATES or part.type == ctld.AssetTypes.VEHICLES or part.type == ctld.AssetTypes.SAM then
-            if not (part.supply_amount and user.is_dynamic_cargo) and not ctld.hasFreeSlots(part, unit, user.parts) then
-                return
-            end
-        elseif part.type == ctld.AssetTypes.TROOPS then
+        -- check max troops
+        if part.type == ctld.AssetTypes.TROOPS then
             -- Each troop part consumes its troop_slots (squads consume several;
             -- regular troops default to 1).
             local current_troops = 0
@@ -1070,11 +1063,6 @@ function ctld.load(part, unit)
                 return
             end
         end
-    end
-
-    -- Checks weight limit
-    if ctld.isOverweight(part, unit, user.parts) then
-        return
     end
 
     if user.is_dynamic_cargo and not part.squad_id and not part.supply_amount and ctld.isAssetLimitReached(unit) then
@@ -1125,7 +1113,7 @@ function ctld.load(part, unit)
             trigger.action.outTextForUnit(unit_id, string.format("%s #%d weighing %d kg has been brought out and is at your 6 o'clock", part.desc, container.number, part.weight), 5)
         else
             ctld.loadContainer(container, unit, user)
-            trigger.action.outTextForUnit(unit_id, string.format("Loaded: %s #%d", part.desc, container.number), 5)
+            trigger.action.outTextForUnit(unit_id, string.format("Loaded: %s #%d\n%s", part.desc, container.number, ctld.describeCargoWeight(user)), 5)
         end
         trigger.action.outSoundForUnit(unit_id, "transmission1.ogg")
         return
@@ -1133,6 +1121,7 @@ function ctld.load(part, unit)
 
     if not user.is_dynamic_cargo then
         table.insert(user.parts, part)
+        ctld.updateCargoWeight(user)
     end
 
     if airlift_operation then
@@ -1158,7 +1147,7 @@ function ctld.load(part, unit)
             trigger.action.outSoundForUnit(unit_id, "transmission1.ogg")
         end
     else
-        trigger.action.outTextForUnit(unit_id, "Loaded: "..part.desc, 5)
+        trigger.action.outTextForUnit(unit_id, "Loaded: "..part.desc.."\n"..ctld.describeCargoWeight(user), 5)
         trigger.action.outSoundForUnit(unit_id, "transmission1.ogg")
     end
 end
@@ -1613,6 +1602,7 @@ function ctld.unload(unit)
     end
 
     local part = table.remove(user.parts)
+    ctld.updateCargoWeight(user)
 
     if part.squad_id then
         trigger.action.outTextForUnit(unit_id, "Deployed "..part.desc.." (Unpack to activate).", 6)
@@ -1998,7 +1988,6 @@ function ctld.registerSupplyContainers()
             type = ctld.AssetTypes.CARGO_CRATES,
             req_supplies = size.supplies,
             supply_amount = size.supplies,
-            cargo_slots = size.cargo_slots,
             static_type = size.static_type
         })
     end
@@ -2079,9 +2068,9 @@ function ctld.loadContainer(container, unit, user)
         desc = container.part.desc,
         weight = container.part.weight,
         type = container.part.type,
-        cargo_slots = container.part.cargo_slots,
         container = container
     })
+    ctld.updateCargoWeight(user)
 end
 
 ---@param container SupplyContainer
@@ -2242,10 +2231,6 @@ function ctld.pickUpContainer(unit)
         ctld.users[unit_id] = user
     end
 
-    if not ctld.hasFreeSlots(container.part, unit, user.parts) or ctld.isOverweight(container.part, unit, user.parts) then
-        return
-    end
-
     local container_object = ctld.getContainerObject(container)
     if container_object then
         container_object:destroy()
@@ -2253,7 +2238,8 @@ function ctld.pickUpContainer(unit)
 
     ctld.loadContainer(container, unit, user)
     ctld.drawSupplyContainers()
-    trigger.action.outTextForUnit(unit_id, string.format("Picked up %s #%d (%d supplies)", container.part.desc, container.number, container.supplies), 5)
+    trigger.action.outTextForUnit(unit_id, string.format("Picked up %s #%d (%d supplies)\n%s",
+        container.part.desc, container.number, container.supplies, ctld.describeCargoWeight(user)), 5)
 end
 
 ---@param unit Unit
@@ -2548,43 +2534,44 @@ function ctld.restoreSupplyContainers(saved_containers)
 end
 
 ---@param part part
----@param unit Unit
----@param loaded_parts part[]
----@return boolean
-function ctld.hasFreeSlots(part, unit, loaded_parts)
-    local max_slots = ctld.getAircraftLimit(unit).max_parts
-    local needed_slots = part.cargo_slots or 1
-    local used_slots = 0
-    for _, loaded_part in ipairs(loaded_parts) do
-        used_slots = used_slots + (loaded_part.cargo_slots or 1)
-    end
-
-    if used_slots + needed_slots <= max_slots then return true end
-
-    trigger.action.outTextForUnit(unit:getID(), string.format("Negative, cannot load part: %s. Max parts limit reached (needs %d, %d of %d used).",
-        part.desc, needed_slots, used_slots, max_slots), 5)
-    trigger.action.outSoundForUnit(unit:getID(), "transmission1.ogg")
-    return false
+---@return string
+function ctld.getPartLabel(part)
+    return string.format("%s, %d kg (%d)", part.desc, part.weight, part.req_supplies or 0)
 end
 
----@param part part
----@param unit Unit
----@param loaded_parts part[]
----@return boolean
-function ctld.isOverweight(part, unit, loaded_parts)
-    if not Config.ctld.enable_weighted_loading or ctld.isDynamicCargoCapable(unit) then return false end
-
-    local weight_limit = ctld.getAircraftLimit(unit).weight_limit
-    local total_weight = part.weight
-    for _, loaded_part in ipairs(loaded_parts) do
-        total_weight = total_weight + loaded_part.weight
+---@param parts part[]
+---@return number
+function ctld.getCargoWeight(parts)
+    local total_weight = 0
+    for _, part in ipairs(parts) do
+        total_weight = total_weight + part.weight
     end
+    return total_weight
+end
 
-    if total_weight <= weight_limit then return false end
+---@param user ctld_user
+function ctld.updateCargoWeight(user)
+    if user.is_dynamic_cargo or not user.unit:isExist() then return end
 
-    trigger.action.outTextForUnit(unit:getID(),"Negative, cannot load: "..part.desc..", weight limit exceeded ("..weight_limit.." kg)", 5)
-    trigger.action.outSoundForUnit(unit:getID(), "transmission1.ogg")
-    return true
+    trigger.action.setUnitInternalCargo(user.unit:getName(), ctld.getCargoWeight(user.parts))
+end
+
+---@param user ctld_user
+---@return string
+function ctld.describeCargoWeight(user)
+    return string.format("Total Weight: %d kg", ctld.getCargoWeight(user.parts))
+end
+
+---@param unit Unit
+function ctld.resetCargo(unit)
+    local unit_id = unit:getID()
+    local user = ctld.users[unit_id]
+    if not user then return end
+
+    user.unit = unit
+    user.parts = {}
+    ctld.updateCargoWeight(user)
+    ctld.users[unit_id] = nil
 end
 
 function ctld.getAircraftLimit(unit)
@@ -2633,13 +2620,7 @@ function ctld.listOnboardCargo(unit)
     end
 
     --weight
-    local max_weight = ctld.getAircraftLimit(unit).weight_limit or 0
-    local total_weight = 0
-    for _, part in ipairs(user.parts) do
-        total_weight = total_weight + part.weight
-    end
-    cargo_list = cargo_list .. string.format("Total Weight: %d / %d kg", total_weight, max_weight
-    )
+    cargo_list = cargo_list .. ctld.describeCargoWeight(user)
 
     trigger.action.outTextForUnit(unit_id, cargo_list, 30)
     trigger.action.outSoundForUnit(unit_id, "Radio squelch.ogg")
@@ -3382,6 +3363,7 @@ function ctld.clearOperationLoads(operation_id)
             local user = ctld.users[unit_id]
             if user then
                 user.parts = {}
+                ctld.updateCargoWeight(user)
             end
             ctld.airlift_operation_tracking[unit_id] = nil
             ctld.operation_contexts[unit_id] = nil
